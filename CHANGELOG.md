@@ -34,6 +34,9 @@ La sección de cada versión es la que se publica como notas de la Release al cr
   - Si no tienes Iris ni Oculus, *Mis mods → Shaders* y la revisión antes de instalar un shader avisan de que no se verán, con un atajo para buscar Iris.
   - La revisión de mods no cambia al revisar packs: *Diagnóstico*, *Análisis* y *Sugerencias* siguen viendo solo los mods.
 
+- **Memoria para Minecraft** (en *Análisis*): cuánta RAM asignar según tus mods activos y la memoria de tu PC, con el argumento listo para copiar (`-Xmx6G`) y dónde pegarlo en el launcher oficial y en los demás. Dice cuánto tiene ahora el perfil del launcher oficial de esa carpeta y avisa si es poco, si deja poca memoria a Windows o si pasa de 12 GB (más no siempre es mejor). Los tramos salen de la guía de CurseForge, de los autores de Enigmatica y de la wiki de ModdedMC, citadas en el panel. Solo lee: nunca cambia `launcher_profiles.json`.
+  - La tarjeta de *Diagnóstico* "Minecraft se quedó sin memoria" lleva a este panel.
+
 ### Cambiado
 - Las notas de cada Release enlazan la **política de firma de código** (*Code signing policy*, SignPath Foundation).
 

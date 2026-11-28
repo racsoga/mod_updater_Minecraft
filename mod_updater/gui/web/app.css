@@ -258,6 +258,16 @@ a:hover { text-decoration: underline; }
 
 /* Pasar a otra versión de Minecraft (hito 6) */
 .mg-box { margin-top: 16px; }
+/* Memoria para Minecraft (Análisis) */
+.ram-box { margin-top: 16px; }
+#ram-title:focus { outline: none; }
+#ram-title:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; border-radius: 4px; }
+.ram-rec { margin: 16px 0 10px; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.ram-arg { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ram-arg code { font: 500 15px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text);
+  background: var(--charcoal); border: 1px solid var(--rule); border-radius: 10px; padding: 9px 14px; }
+.ram-steps + .an-hint { margin-top: 14px; }
+.ram-steps { margin: 6px 0 0; padding-left: 20px; font-size: 14px; color: var(--muted-strong); display: grid; gap: 6px; }
 .mg-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0 6px; }
 .mg-form .select { min-width: 160px; }
 .mg-head { margin: 16px 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }

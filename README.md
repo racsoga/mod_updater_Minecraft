@@ -44,6 +44,7 @@ Mod Updater revisa la carpeta `mods` de tu Minecraft, reconoce cada mod por su h
 - **Preparar el servidor**: compara tu perfil con el del servidor y copia solo lo que el servidor necesita (sin los mods de solo cliente).
 - **Compartir también la configuración**: exporta la lista con la carpeta `config` para que la otra persona tenga los mismos mods **y** los mismos ajustes. Las copias de seguridad guardan también la configuración.
 - **Resource packs y shaders**: *Mis mods* y *Explorar* tienen un selector de **Tipo** (Mods · Resource packs · Shaders). Se actualizan e instalan igual que los mods, con copia y Deshacer, y te avisa si los shaders no se van a ver porque falta Iris u Oculus.
+- **Cuánta memoria asignar**: según tus mods y la RAM de tu PC, con el valor listo para pegar en el launcher (la app no lo cambia por ti).
 - **Ver los cambios antes de actualizar**: las notas de todas las versiones entre la tuya y la nueva, con avisos de posibles cambios que rompen partidas.
 
 <p align="center">

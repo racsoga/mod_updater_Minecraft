@@ -54,6 +54,7 @@ from .. import migrate as migrate_mod
 from .. import server as server_mod
 from .. import configpack
 from .. import packs as packs_mod
+from .. import ram as ram_mod
 from ..packs import MODS, SHADERPACKS
 from ..deps import _current_deps, _needs
 from .. import net
@@ -198,6 +199,7 @@ class Api:
         run_async: Callable | None = None,
         cache_dir: Path | None = None,
         running: Callable = minecraft_running,
+        ram_total: Callable = ram_mod.total_ram_gb,
     ):
         self._settings_file = settings_file
         self._get_key = get_key
@@ -206,6 +208,8 @@ class Api:
         self._run_async = run_async or (lambda fn: threading.Thread(target=fn, daemon=True).start())
         self._cache_dir = cache_dir
         self._running = running
+        self._ram_total = ram_total
+        self._launcher_dir: Path | None = None  # carpeta del launcher oficial (por defecto, %APPDATA%\.minecraft)
         self._rows: list[Resolution] = []   # mismo orden que las filas enviadas al JS
         self._row_s: list[str] = []         # estado de cada fila ("up", "dep", ...)
         self._applying = False              # hay una actualización en curso (aviso al cerrar)
@@ -1354,6 +1358,8 @@ class Api:
         a = self._diag_actions.get(str(action_id))
         if a is None:
             return {"ok": False, "message": t("dg.err_action")}
+        if a.type == "ram":  # no cambia nada: la interfaz abre "Memoria para Minecraft"
+            return {"ok": True, "open_ram": True}
         index = {id(r): i for i, r in enumerate(self._rows)}
         if a.type in ("disable", "enable", "swap"):
             # Por nombre activo (x.jar): vale aunque el archivo se haya activado o desactivado después.
@@ -1849,6 +1855,43 @@ class Api:
             return False
         webbrowser.open(url)
         return True
+
+    # ------------------------------------------------------------------ memoria (RAM)
+
+    @_never_hang
+    def ram_info(self) -> dict:
+        """Cuánta memoria asignar a Minecraft (ram.py) según los mods activos y la RAM del PC, y lo que
+        tiene ahora el perfil del launcher oficial que usa esta partida. Solo lee; no cambia nada."""
+        s = self._settings()
+        game_dir = s.mods_path.parent
+        launcher = self._launcher_dir or default_mods_dir().parent
+        try:
+            total = self._ram_total()
+        except Exception:  # noqa: BLE001 - sin el dato se recomienda solo por mods
+            total = None
+        try:
+            prof = ram_mod.launcher_profile(launcher, game_dir, loader=s.loader)
+        except Exception:  # noqa: BLE001 - un archivo del launcher raro no debe romper el panel
+            prof = None
+        a = ram_mod.advise(ram_mod.active_mods(s.mods_path), total, prof["xmx"] if prof else None,
+                           has_profile=prof is not None)
+        name = None
+        if prof is not None:  # "Última versión" y "Última snapshot" no tienen nombre en el launcher
+            name = prof["name"] or (t(f"ram.profile_{prof['type'].replace('-', '_')}")
+                                    if prof["type"] in ("latest-release", "latest-snapshot") else prof["version"])
+        return {"ok": True, "mods": a.mods, "total_gb": a.total_gb, "tier": a.tier, "range": list(a.tier_range),
+                "cap_gb": a.cap_gb, "recommended_gb": a.recommended_gb, "arg": a.arg, "low_ram": a.low_ram,
+                "current_gb": a.current_gb, "profile": name, "warnings": a.warnings,
+                "sources": [{"name": n, "url": u} for n, u in ram_mod.SOURCES]}
+
+    def ram_copy(self) -> dict:
+        """Copia el argumento recomendado (-Xmx…) al portapapeles."""
+        arg = self.ram_info()["arg"]
+        try:
+            self._clipboard(arg)
+        except (OSError, subprocess.SubprocessError):
+            return {"ok": False, "message": t("ram.copy_failed")}
+        return {"ok": True, "arg": arg}
 
     def open_mods_folder(self, kind: str = MODS) -> bool:
         """Abre la carpeta de mods (o la de resource packs o shaders) en el Explorador."""

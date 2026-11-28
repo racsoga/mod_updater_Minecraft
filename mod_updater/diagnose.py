@@ -223,7 +223,7 @@ def _suspect(text: str) -> Finding | None:
 
 @dataclass
 class Action:
-    type: str  # install | swap | disable | enable | update | versions
+    type: str  # install | swap | disable | enable | update | versions | ram (abrir "Memoria para Minecraft")
     label: str
     primary: bool = False
     files: list[str] = field(default_factory=list)  # jars que se activan o desactivan
@@ -446,7 +446,10 @@ def plan_cards(findings: list[Finding], results: list, *, lookup, knowledge: dic
                 c.actions.append(Action("disable", t("dg.act_disable", names=fn), files=[fn]))
             cards.append(c)
         elif f.kind in ("java", "oom"):
-            cards.append(Card(f.kind, t(f"dg.k_{f.kind}"), t(f"dg.t_{f.kind}"), t(f"dg.w_{f.kind}"), ev))
+            c = Card(f.kind, t(f"dg.k_{f.kind}"), t(f"dg.t_{f.kind}"), t(f"dg.w_{f.kind}"), ev)
+            if f.kind == "oom":  # cuánta memoria asignar: panel de Análisis (ram.py)
+                c.actions.append(Action("ram", t("dg.act_ram")))
+            cards.append(c)
     return _merge(cards)
 
 
