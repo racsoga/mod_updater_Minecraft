@@ -1874,14 +1874,15 @@ class Api:
         except Exception:  # noqa: BLE001 - un archivo del launcher raro no debe romper el panel
             prof = None
         a = ram_mod.advise(ram_mod.active_mods(s.mods_path), total, prof["xmx"] if prof else None,
-                           has_profile=prof is not None)
+                           has_profile=prof is not None, default_gb=ram_mod.launcher_default_gb(s.minecraft_version))
         name = None
         if prof is not None:  # "Última versión" y "Última snapshot" no tienen nombre en el launcher
             name = prof["name"] or (t(f"ram.profile_{prof['type'].replace('-', '_')}")
                                     if prof["type"] in ("latest-release", "latest-snapshot") else prof["version"])
         return {"ok": True, "mods": a.mods, "total_gb": a.total_gb, "tier": a.tier, "range": list(a.tier_range),
                 "cap_gb": a.cap_gb, "recommended_gb": a.recommended_gb, "arg": a.arg, "low_ram": a.low_ram,
-                "current_gb": a.current_gb, "profile": name, "warnings": a.warnings,
+                "current_gb": a.current_gb, "current_default": a.current_is_default, "profile": name,
+                "warnings": a.warnings,
                 "sources": [{"name": n, "url": u} for n, u in ram_mod.SOURCES]}
 
     def ram_copy(self) -> dict:

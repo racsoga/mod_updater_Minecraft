@@ -22,6 +22,11 @@ La regla sale de estas fuentes (consultadas el 28/11/2026); las cifras no son nu
   - "6–10GB for heavy modpacks (100+ mods)": de aquí sale el corte de 100 mods entre "ligera" y
     "modpack grande" ([CF] solo dice "hundreds of mods").
 
+- [MW] minecraft.wiki, «Minecraft Launcher»: el launcher de Microsoft Store guarda los perfiles en
+  `launcher_profiles_microsoft_store.json`, en la misma carpeta `.minecraft`.
+- [MH] Ayuda oficial de Minecraft: sin `-Xmx`, el launcher asigna 2 GB hasta la 1.21.x y 4 GB desde la
+  26.1 (cambio en 26.1-snapshot-2). (Comprobado por Oscar el 28/11/2026.)
+
 Regla (lo único nuestro es elegir, dentro de cada tramo, el valor que se recomienda):
 1. Tramo por mods activos [CF]+[AT]: 0 → 2–4 GB; 1–99 → 4–6 GB; 100 o más → 6–10 GB. Se recomienda el
    valor alto de los dos primeros tramos (4 y 6) y 8 GB en el tercero, el valor de [MM] ("most packs")
@@ -60,6 +65,8 @@ SOURCES = [
 ]
 
 # Como la JVM: -Xmx en mayúsculas, un entero y unidad opcional (sin unidad = bytes); ni dentro de otra palabra.
+PROFILE_FILES = ("launcher_profiles.json", "launcher_profiles_microsoft_store.json")  # [MW]
+
 _XMX = re.compile(r"(?<!\S)-Xmx(\d+)([tTgGmMkK]?)(?!\S)")
 
 
@@ -73,6 +80,7 @@ class Advice:
     recommended_gb: float
     low_ram: bool = False  # el PC no llega al mínimo del tramo
     current_gb: float | None = None
+    current_is_default: bool = False  # el perfil no tiene -Xmx: es lo que le da el launcher [MH]
     warnings: list[str] = field(default_factory=list)  # códigos: too_much / over_cap / too_little / no_setting
 
     @property
@@ -103,15 +111,35 @@ def cap_for(total_gb: int | None) -> float | None:
     return min(total_gb - LEAVE_FOR_WINDOWS_GB, share, MAX_USEFUL_GB)
 
 
-def advise(mods: int, total_gb: int | None, current_gb: float | None = None, has_profile: bool = False) -> Advice:
-    """`current_gb`: lo que tiene el perfil del launcher (None si no tiene -Xmx o no hay perfil);
-    `has_profile`: se encontró el perfil (para avisar si no tiene ajuste de memoria)."""
+def launcher_default_gb(minecraft_version: str) -> int:
+    """Memoria que da el launcher oficial a un perfil sin -Xmx [MH]: 2 GB hasta la 1.21.x y 4 GB desde
+    la 26.1 (en concreto, desde 26.1-snapshot-2)."""
+    v = (minecraft_version or "").strip().lower()
+    m = re.match(r"(\d+)(?:\.(\d+))?", v)
+    if not m:
+        return 2
+    major, minor = int(m.group(1)), int(m.group(2) or 0)
+    if major == 1 or (major, minor) < (26, 1):
+        return 2
+    if v == "26.1-snapshot-1":  # el cambio llegó en la snapshot 2
+        return 2
+    return 4
+
+
+def advise(mods: int, total_gb: int | None, current_gb: float | None = None, has_profile: bool = False,
+           default_gb: float | None = None) -> Advice:
+    """`current_gb`: el -Xmx del perfil del launcher (None si no tiene o no hay perfil); `has_profile`:
+    se encontró el perfil; `default_gb`: lo que el launcher le da si no tiene -Xmx [MH]."""
+    is_default = current_gb is None and has_profile and default_gb is not None
+    if is_default:
+        current_gb = default_gb
     tier = tier_for(mods)
     low, high, rec = TIERS[tier]
     cap = cap_for(total_gb)
     recommended = min(rec, cap) if cap is not None else rec
     a = Advice(mods=max(0, mods), tier=tier, tier_range=(low, high), total_gb=total_gb, cap_gb=cap,
-               recommended_gb=recommended, low_ram=cap is not None and cap < low, current_gb=current_gb)
+               recommended_gb=recommended, low_ram=cap is not None and cap < low, current_gb=current_gb,
+               current_is_default=is_default)
     if current_gb is not None:
         if current_gb > MAX_USEFUL_GB:
             a.warnings.append("too_much")  # más memoria no siempre es mejor [CF]
@@ -119,8 +147,6 @@ def advise(mods: int, total_gb: int | None, current_gb: float | None = None, has
             a.warnings.append("over_cap")  # deja poco a Windows
         elif current_gb < min(low, recommended):  # en un PC justo, lo recomendado ya es menos que el tramo
             a.warnings.append("too_little")
-    elif has_profile and tier != "vanilla":
-        a.warnings.append("no_setting")  # usa el valor por defecto del launcher: con mods, mejor ponerlo
     return a
 
 
@@ -168,21 +194,34 @@ def parse_xmx(args: str | None) -> float | None:
 def launcher_profile(launcher_dir: Path, game_dir: Path, loader: str | None = None) -> dict | None:
     """Perfil del launcher oficial que usa esa carpeta de partida: {name, type, version, xmx (GB o None)}.
     Si varios la usan (en la carpeta por defecto, "Última versión" y el de NeoForge), se prefiere el del
-    `loader` del perfil de la app y, después, el usado más recientemente. Solo lee
-    `launcher_profiles.json`; nunca lo modifica."""
-    try:
-        data = json.loads((Path(launcher_dir) / "launcher_profiles.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return None
-    profiles = data.get("profiles") if isinstance(data, dict) else None
-    if not isinstance(profiles, dict):
-        return None
+    `loader` del perfil de la app y, después, el usado más recientemente.
+
+    Hay dos archivos posibles [MW]: el del launcher normal y el del de Microsoft Store. Se usa el del
+    launcher con el perfil usado más recientemente; si falta uno (lo normal) o está roto, el otro.
+    Solo se leen; nunca se modifican."""
+    files = []
+    for name in PROFILE_FILES:
+        try:
+            data = json.loads((Path(launcher_dir) / name).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        profiles = data.get("profiles") if isinstance(data, dict) else None
+        if isinstance(profiles, dict):
+            items = [p for p in profiles.values() if isinstance(p, dict)]
+            newest = max((p.get("lastUsed") for p in items if isinstance(p.get("lastUsed"), str)), default="")
+            files.append((newest, items))
+    for _, items in sorted(files, key=lambda f: f[0], reverse=True):
+        found = _profile_in(items, launcher_dir, game_dir, loader)
+        if found is not None:
+            return found
+    return None
+
+
+def _profile_in(profiles: list[dict], launcher_dir: Path, game_dir: Path, loader: str | None) -> dict | None:
     target = os.path.normcase(os.path.abspath(game_dir))
     default = os.path.normcase(os.path.abspath(launcher_dir))
     found = []
-    for p in profiles.values():
-        if not isinstance(p, dict):
-            continue
+    for p in profiles:
         gd = p.get("gameDir")
         where = os.path.normcase(os.path.abspath(os.path.join(launcher_dir, gd))) if isinstance(gd, str) and gd else default
         if where == target:

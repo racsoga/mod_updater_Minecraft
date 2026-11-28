@@ -331,8 +331,11 @@
     ram_info: async () => params.has("lowram")
       ? { ok: true, mods: 150, total_gb: 8, tier: "heavy", range: [6, 10], cap_gb: 4, recommended_gb: 4, arg: "-Xmx4G", low_ram: true,
           current_gb: 6, profile: "NeoForge 1.21.1", warnings: ["over_cap"], sources: RAM_SOURCES }
+      : params.has("nomem")  // perfil sin -Xmx: el launcher le da 2 GB
+      ? { ok: true, mods: 127, total_gb: 32, tier: "heavy", range: [6, 10], cap_gb: 12, recommended_gb: 8, arg: "-Xmx8G", low_ram: false,
+          current_gb: 2, current_default: true, profile: "NeoForge", warnings: ["too_little"], sources: RAM_SOURCES }
       : { ok: true, mods: 92, total_gb: 16, tier: "light", range: [4, 6], cap_gb: 12, recommended_gb: 6, arg: "-Xmx6G", low_ram: false,
-          current_gb: 2, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
+          current_gb: 2, current_default: false, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
     ram_copy: async () => ({ ok: true, arg: "-Xmx6G" }),
     diag_open_folder: async () => true,
     diag_do: async aid => {

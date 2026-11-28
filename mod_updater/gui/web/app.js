@@ -1516,9 +1516,10 @@ function renderRam(r) {
   const warn = text => `<p class="ex-note warn">${esc(text)}</p>`;
   let current = "";
   if (r.profile === null) current = `<p class="ex-note">${esc(t("ram.current_none"))}</p>`;
-  else if (r.current_gb === null) {
-    current = `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile }))}</p>`;
-    if (r.warnings.includes("no_setting")) current += warn(t("ram.w_no_setting", { arg: r.arg }));
+  else if (r.current_default) {  // sin -Xmx: lo que le da el launcher
+    current = r.warnings.includes("too_little")
+      ? warn(t("ram.w_default_low", { name: r.profile, gb: fmtGb(r.current_gb), rec: fmtGb(r.recommended_gb) }))
+      : `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
   }
   else {
     current = `<p class="ex-note">${esc(t("ram.current", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
@@ -1532,7 +1533,7 @@ function renderRam(r) {
     ${r.low_ram ? warn(t(r.tier === "vanilla" ? "ram.low_ram_vanilla" : "ram.low_ram", { low: r.range[0] })) : ""}
     ${current}
     <h4 class="ex-h">${esc(t("ram.where_title"))}</h4>
-    <ol class="ram-steps"><li>${esc(t(r.current_gb === null ? "ram.step_official_add" : "ram.step_official", { arg: r.arg }))}</li>
+    <ol class="ram-steps"><li>${esc(t(r.current_gb === null || r.current_default ? "ram.step_official_add" : "ram.step_official", { arg: r.arg }))}</li>
       <li>${esc(t("ram.step_others", { gb: fmtGb(r.recommended_gb), mb: Math.round(r.recommended_gb * 1024) }))}</li></ol>
     <p class="an-hint">${esc(t("ram.more_not_better"))}</p>
     <p class="an-hint">${esc(t("ram.sources"))} ${sources}</p>`;
