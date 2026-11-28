@@ -52,7 +52,7 @@
   let diagSeen = false;
   let bs = null;
   const bsView = () => ({ ok: true, active: !bs.done, done: bs.done, round: bs.round, left: bs.done ? 0 : Math.max(1, Math.ceil(Math.log2(Math.max(bs.suspects.length, 1))) + (bs.proven ? 0 : 1)), suspects: bs.suspects.length,
-    testing: bs.testing, result: bs.result, result_rows: bs.result.map(n => rows.find(r => r.name === n).id), problems: [] });
+    testing: bs.testing, result: bs.result, result_rows: bs.result.map(n => rows.find(r => r.name === n).id), problems: [], pair: bs.pair || null });
   const bsNext = () => {
     if (!bs.suspects.length) { bs.done = true; bs.result = []; return; }
     if (bs.suspects.length === 1 && bs.proven) { bs.done = true; bs.result = bs.suspects; bs.testing = []; return; }
@@ -277,9 +277,10 @@
     },
     // Búsqueda por mitades de ejemplo: el culpable es Accessories (?bspending: una búsqueda a medias).
     bisect_status: async () => (bs && !bs.done ? bsView() : null),
-    bisect_start: async excluded => {
-      const names = rows.filter(r => r.file && !r.off && !excluded.includes(r.id)).map(r => r.name);
-      bs = { suspects: names, testing: [], round: 0, max: names.length > 1 ? Math.ceil(Math.log2(names.length)) + 1 : 1, proven: false, done: false, result: [] };
+    bisect_start: async (excluded, partnerOf = null) => {
+      const pair = partnerOf === null ? null : rows.find(r => r.id === partnerOf).name;  // con qué choca (se queda activo)
+      const names = rows.filter(r => r.file && !r.off && !excluded.includes(r.id) && r.name !== pair).map(r => r.name);
+      bs = { suspects: names, testing: [], round: 0, max: names.length > 1 ? Math.ceil(Math.log2(names.length)) + 1 : 1, proven: false, done: false, result: [], pair };
       bsNext(); return bsView();
     },
     bisect_answer: async fails => {

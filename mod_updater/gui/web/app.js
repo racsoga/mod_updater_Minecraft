@@ -2036,14 +2036,22 @@ function renderBisect(st) {
     $("#bs-kicker").hidden = true;
     bsShow("result");
     const one = st.result.length === 1;
-    $("#bs-title").textContent = !st.result.length ? t("bs.result_none") : one ? t("bs.result_one", { name: st.result[0] })
-      : t("bs.result_group", { names: joinList(st.result) });
+    if (st.pair) {  // "con qué otro mod choca"
+      $("#bs-title").textContent = !st.result.length ? t("bs.pair_none", { name: st.pair })
+        : one ? t("bs.pair_found", { name: st.pair, other: st.result[0] }) : t("bs.pair_group", { name: st.pair, names: joinList(st.result) });
+    } else {
+      $("#bs-title").textContent = !st.result.length ? t("bs.result_none") : one ? t("bs.result_one", { name: st.result[0] })
+        : t("bs.result_group", { names: joinList(st.result) });
+    }
+    const noneDeck = st.pair ? t("bs.pair_none_deck", { name: st.pair }) : t("bs.result_none_deck");
     $("#bs-deck").textContent = st.problems.length ? t("bs.restore_failed", { names: joinList(st.problems) })
-      : st.result.length ? t("bs.restored") : `${t("bs.result_none_deck")} ${t("bs.restored")}`;
+      : st.result.length ? t("bs.restored") : `${noneDeck} ${t("bs.restored")}`;
     // Puede que el fallo sea una combinación con otro mod: la búsqueda señala a uno de los dos.
-    $("#bs-combo").hidden = !st.result.length;
+    $("#bs-combo").hidden = !st.result.length || !!st.pair;
     const acts = [];
     if (st.result_rows.length) acts.push(`<button class="btn-primary" type="button" id="bs-disable">${esc(t("dg.act_disable", { names: joinList(st.result) }))}</button>`);
+    if (one && !st.pair && st.result_rows.length)
+      acts.push(`<button class="btn-secondary" type="button" id="bs-pair">${esc(t("bs.pair_btn"))}</button>`);
     if (one && st.result_rows.length && modRows()[st.result_rows[0]] && modRows()[st.result_rows[0]].vers)
       acts.push(`<button class="btn-secondary" type="button" id="bs-versions">${esc(t("bs.versions", { name: st.result[0] }))}</button>`);
     acts.push(`<button class="btn-secondary" type="button" id="bs-done">${esc(t("bs.back"))}</button>`);
@@ -2054,15 +2062,24 @@ function renderBisect(st) {
       startScan("mods");
     });
     $("#bs-versions")?.addEventListener("click", e => openChangelog(st.result_rows[0], e.currentTarget, "mods"));
+    $("#bs-pair")?.addEventListener("click", async e => {
+      e.currentTarget.disabled = true;
+      const res = await api().bisect_start([], st.result_rows[0]);
+      if (!res.ok) { e.currentTarget.disabled = false; bsError(res.message || ""); return; }
+      renderBisect(res);
+    });
     $("#bs-done").addEventListener("click", openDiag);
     return;
   }
   $("#bs-kicker").hidden = false;
   $("#bs-combo").hidden = true;
-  $("#bs-kicker").textContent = t("bs.round", { round: st.round, total: st.round - 1 + st.left });
+  const total = st.round - 1 + st.left;
+  $("#bs-kicker").textContent = st.pair ? t("bs.pair_round", { name: st.pair, round: st.round, total })
+    : t("bs.round", { round: st.round, total });
   $("#bs-title").textContent = t("bs.round_title");
   // Primera vuelta: "Buscamos entre N sospechosos"; después, "Quedan N".
-  $("#bs-deck").textContent = t(st.round === 1 ? "bs.round_deck_first" : "bs.round_deck", { count: st.testing.length, suspects: st.suspects });
+  $("#bs-deck").textContent = t(st.round === 1 ? "bs.round_deck_first" : "bs.round_deck", { count: st.testing.length, suspects: st.suspects })
+    + (st.pair ? ` ${t("bs.pair_keep", { name: st.pair })}` : "");
   $("#bs-off-summary").textContent = t("bs.off_list", { count: st.testing.length });
   $("#bs-off-list").innerHTML = st.testing.map(n => `<li>${esc(n)}</li>`).join("");
   bsShow("round");

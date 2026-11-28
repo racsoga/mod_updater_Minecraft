@@ -1462,7 +1462,8 @@ class Api:
         return {"ok": True, "active": not b.done, "done": b.done, "round": b.round, "left": b.rounds_left,
                 "suspects": len(b.suspects), "testing": [b.display(j) for j in b.testing],
                 "result": [b.display(j) for j in b.result], "result_rows": [rows[j] for j in b.result if j in rows],
-                "problems": [b.display(j) for j in problems or []]}
+                "problems": [b.display(j) for j in problems or []],
+                "pair": b.display(b.pair) if b.pair else None}
 
     def bisect_status(self) -> dict | None:
         """La búsqueda en curso del perfil activo (para retomarla), o None."""
@@ -1472,9 +1473,11 @@ class Api:
         self._bisect_sync_rows()  # al retomar, las filas pueden venir de una revisión hecha a mitad de vuelta
         return self._bisect_view(b)
 
-    def bisect_start(self, excluded: list) -> dict:
+    def bisect_start(self, excluded: list, partner_of=None) -> dict:
         """Empieza: guarda qué está activo y desactiva la primera mitad. `excluded`: filas
-        "seguro que no es este" (no son sospechosos, pero sí se respetan sus dependencias)."""
+        "seguro que no es este" (no son sospechosos, pero sí se respetan sus dependencias).
+        `partner_of`: fila del culpable de una búsqueda anterior para buscar con qué otro mod choca
+        (él y lo que necesita se quedan activos en todas las vueltas)."""
         if not self._results:
             return {"ok": False, "message": t("ex.need_scan")}
         s = self._settings()
@@ -1490,8 +1493,23 @@ class Api:
         active = [r for r in self._results if r.mod is not None and not r.unreadable and not r.mod.disabled]
         needs = {r.mod.enabled_name: [x.mod.enabled_name for x in active if x is not r and _needs(_current_deps(r), x)]
                  for r in active}
+        keep, pair = set(), None
+        if partner_of is not None:
+            try:
+                row = self._rows[int(partner_of)] if 0 <= int(partner_of) < len(self._rows) else None
+            except (TypeError, ValueError):
+                row = None
+            if row is None or row.mod is None or not any(row is x for x in active):
+                return {"ok": False, "message": t("bs.none")}
+            pair = row.mod.enabled_name
+            keep = {pair}
+            while True:  # y todo lo que necesita, directa o indirectamente
+                more = {d for k in keep for d in needs.get(k, [])} - keep
+                if not more:
+                    break
+                keep |= more
         b = bis.Bisect.start([r.mod.enabled_name for r in active], needs, excluded=skip,
-                             names={r.mod.enabled_name: r.name for r in active})
+                             names={r.mod.enabled_name: r.name for r in active}, keep=keep, pair=pair)
         if b.done:
             return {"ok": False, "message": t("bs.nothing")}
         if not self._busy.acquire(blocking=False):
