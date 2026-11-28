@@ -13,10 +13,12 @@ import requests
 
 from .i18n import t
 from .net import ApiError, batches, parallel_map, request_with_retry
+from .packs import CF_CLASS
 
 BASE_URL = "https://api.curseforge.com"
 MINECRAFT_GAME_ID = 432
-LOADER_TYPES = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}
+LOADER_TYPES = {"forge": 1, "fabric": 4, "quilt": 5, "neoforge": 6}  # resource packs y shaders: ninguno
+MODS_CLASS = 6
 RELEASE_TYPES = {1: "release", 2: "beta", 3: "alpha"}
 HASH_SHA1 = 1
 REL_REQUIRED = 3
@@ -129,9 +131,10 @@ class CurseForgeClient:
 
     def search(self, *, query: str, game_version: str, loader: str, sort_field: int, index: int, page_size: int,
                category_ids: list[int] | None = None) -> list[dict]:
-        """Búsqueda de mods (clase Mods) para una versión y cargador. Devuelve los objetos de mod."""
-        params = {"gameId": MINECRAFT_GAME_ID, "classId": 6, "gameVersion": game_version,
-                  "modLoaderType": LOADER_TYPES[loader], "sortField": sort_field,
+        """Búsqueda para una versión y cargador (clase Mods; con `loader` "resourcepack" o "shader",
+        la de ese tipo de pack). Devuelve los objetos de mod."""
+        params = {"gameId": MINECRAFT_GAME_ID, "classId": CF_CLASS.get(loader, MODS_CLASS), "gameVersion": game_version,
+                  **_loader_param(loader), "sortField": sort_field,
                   "sortOrder": "asc" if sort_field == 4 else "desc", "index": index, "pageSize": page_size}
         if query:
             params["searchFilter"] = query
@@ -165,17 +168,23 @@ class CurseForgeClient:
 
     def mod_files(self, mod_id: int, game_version: str, loader: str) -> list[CfFile]:
         """Archivos compatibles de un mod, de más nuevo a más viejo."""
-        params = {"gameVersion": game_version, "modLoaderType": LOADER_TYPES[loader], "pageSize": 50}
+        params = {"gameVersion": game_version, **_loader_param(loader), "pageSize": 50}
         data = self._call("GET", f"/v1/mods/{mod_id}/files", params=params) or []
         files = [CfFile.from_api(d) for d in data]
         files.sort(key=lambda f: f.date_published, reverse=True)
         return files
 
 
+def _loader_param(loader: str) -> dict:
+    """`modLoaderType` para los mods; los packs no tienen cargador y no se filtra por él."""
+    return {} if loader in CF_CLASS else {"modLoaderType": LOADER_TYPES[loader]}
+
+
 def latest_file_ids(mod: dict, game_version: str, loader: str) -> list[int]:
     """IDs de los últimos archivos (uno por canal) para versión+loader, según
-    `latestFilesIndexes` del mod. Lista vacía si no hay índice para ese loader."""
-    loader_type = LOADER_TYPES[loader]
+    `latestFilesIndexes` del mod. Lista vacía si no hay índice para ese loader.
+    Los packs no tienen cargador: su índice viene con `modLoader` vacío."""
+    loader_type = None if loader in CF_CLASS else LOADER_TYPES[loader]
     return [
         idx["fileId"]
         for idx in mod.get("latestFilesIndexes") or []

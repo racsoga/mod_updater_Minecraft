@@ -75,7 +75,7 @@ def test_import_start_removes_first(tmp_path, monkeypatch):
                      new_file_name="jei.jar", download_url="https://edge.forgecdn.net/j.jar")
     monkeypatch.setattr(api_mod.modlist_mod, "resolve_exact", lambda *x, **k: ([new], []))
     order = []
-    a._apply = lambda chosen, s, index: order.extend(r.kind for r in chosen)
+    a._apply = lambda chosen, s, index, **kw: order.extend(r.kind for r in chosen)
     assert a.modlist_import_start(remove=True)["ok"] and order == [REMOVE, INSTALL]
 
 

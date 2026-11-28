@@ -16,7 +16,7 @@ from .categories import Catalog
 from .i18n import t
 from .curseforge import CfFile, CurseForgeAuthError, CurseForgeClient, latest_file_ids
 from .net import ApiError
-from .modrinth import ModrinthClient, MrVersion
+from .modrinth import ModrinthClient, MrVersion, project_url as mr_project_url
 from .scanner import ModFile
 
 # Estados (los textos para el usuario están en report.py)
@@ -214,6 +214,12 @@ def guess_version(current_file: str, current_version: str | None, new_file: str)
 
 # --------------------------------------------------------------------------- Modrinth
 
+def loader_label(loader: str) -> str:
+    """Para los textos: el "cargador" interno de los packs se muestra como su tipo."""
+    key = {"shader": "kind.shaderpacks", "resourcepack": "kind.resourcepacks"}.get(loader)
+    return t(key) if key else loader
+
+
 def resolve_with_modrinth(
     mods: list[ModFile],
     client: ModrinthClient,
@@ -247,7 +253,7 @@ def resolve_with_modrinth(
             source=MR,
             project_id=cur.project_id,
             project_name=project.get("title"),
-            project_url=f"https://modrinth.com/mod/{project.get('slug') or cur.project_id}",
+            project_url=mr_project_url(project.get('slug') or cur.project_id, loader),
             slug=project.get("slug"),
             icon_url=project.get("icon_url"),
             categories=categories_mod.from_modrinth(project),
@@ -271,7 +277,7 @@ def resolve_with_modrinth(
             # La última es de un canal no permitido: buscar en el historial.
             candidates = client.project_versions(cur.project_id, loader, game_version)
         if not candidates:
-            res.add_note(t("note.no_versions", game_version=game_version, loader=loader))
+            res.add_note(t("note.no_versions", game_version=game_version, loader=loader_label(loader)))
 
         res.version_updated = _latest_date([cur.date_published] + [c.date_published for c in candidates])
         new = choose_update(cur, candidates, allow_beta)
@@ -375,7 +381,7 @@ def resolve_with_curseforge(
         if not candidates:
             candidates = client.mod_files(match.mod_id, game_version, loader)
         if not candidates:
-            res.add_note(t("note.no_versions", game_version=game_version, loader=loader))
+            res.add_note(t("note.no_versions", game_version=game_version, loader=loader_label(loader)))
 
         res.version_updated = _latest_date([cur.date_published] + [c.date_published for c in candidates or []])
         new = choose_update(cur, candidates, allow_beta)

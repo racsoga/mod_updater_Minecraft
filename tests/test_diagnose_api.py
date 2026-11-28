@@ -152,7 +152,7 @@ def test_update_action_takes_its_new_dependencies(tmp_path, monkeypatch):
     a._plan = DepPlan(items=[r, lib])
     a._rows, a._row_s = [lib, r], ["dep", "up"]
     started = []
-    a._apply = lambda chosen, s, index=None, after=None: started.append(sorted(x.name for x in chosen))
+    a._apply = lambda chosen, s, index=None, after=None, **kw: started.append(sorted(x.name for x in chosen))
     out = a.diag_run(a.diag_reports()["reports"][0]["id"])
     up = next(x for x in out["cards"][0]["actions"] if x["type"] == "update")
     assert a.diag_do(up["id"])["ok"] and started == [["Nueva Lib", "Storage Drawers"]]

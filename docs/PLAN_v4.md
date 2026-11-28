@@ -192,6 +192,7 @@ No bloquea la Release 0.4.0: si no está aprobada a tiempo, se publica sin firma
 
 0. **Búsqueda por mitades: "Buscar con qué otro mod choca"** (decisión de Oscar en el punto de control B, 28/11). Cuando el fallo viene de dos mods juntos (A con B), la búsqueda señala a uno (A). Botón en el resultado que repite la búsqueda dejando A siempre activo para encontrar B. Mientras tanto, el resultado ya avisa de que puede ser una combinación.
 0. **Pasar a otra versión** (notas de Oscar en el punto de control C, 28/11): en *Faltan*, junto a "última versión publicada", decir para qué versión es (p. ej. "nov 2026 (para 26.1)"), que si no parece que el mod esté al día; y quitar del nombre mostrado las etiquetas entre corchetes que ponen los autores (p. ej. "[Fabric | Forge | Quilt]").
+0. **Mis mods vacío de resource packs o shaders** (nota de Oscar al revisar el hito 9, 28/11): no repetir el título en la barra de abajo; que el botón principal sea "Explorar resource packs" (o "Explorar shaders") en vez de "Volver a revisar"; y ocultar los filtros cuando todos están a 0.
 1. Pasada completa con **qa-bug-hunter** e **Impeccable** sobre todas las pantallas nuevas. Corregir críticos e importantes sin preguntar; preguntar por los menores dudosos.
 2. Accesibilidad: teclado, contraste, `prefers-reduced-motion`, textos alternativos.
 3. Rendimiento: abrir con 150 mods en menos de 3 s con caché; leer logs grandes y consultar versiones sin congelar la ventana.

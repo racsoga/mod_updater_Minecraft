@@ -11,6 +11,7 @@ from __future__ import annotations
 from .categories import CF_SLUGS, CF_TOP_IDS, MR_SLUGS, OTHER, from_curseforge, from_modrinth
 from .changelog import markdown_to_html, sanitize_html, _safe_url
 from .deps import name_key
+from .modrinth import project_url as mr_project_url
 from .resolver import CF, MR, Resolution, cf_project_url
 
 PAGE_SIZE = 20
@@ -49,14 +50,14 @@ def _cf_card(m: dict) -> dict:
     }
 
 
-def _mr_card(h: dict) -> dict:
+def _mr_card(h: dict, loader: str | None = None) -> dict:
     cats = from_modrinth({"id": h.get("project_id"), "title": h.get("title"), "categories": h.get("categories") or []})
     return {
         "source": MR, "id": h["project_id"], "slug": h.get("slug"), "name": h.get("title") or "?",
         "author": h.get("author") or "", "summary": h.get("description") or "",
         "downloads": int(h.get("downloads") or 0), "updated": h.get("date_modified"),
         "icon": _safe_url(h.get("icon_url"), image=True), "cats": cats, "cat": cats[0] if cats else OTHER,
-        "url": f"https://modrinth.com/mod/{h.get('slug') or h['project_id']}", "manual": False, "also_on": [],
+        "url": mr_project_url(h.get('slug') or h['project_id'], loader), "manual": False, "also_on": [],
     }
 
 
@@ -99,7 +100,7 @@ def search(curseforge, modrinth, *, query: str, category: str | None, sort: str,
         hits = modrinth.search(query=query, game_version=game_version, loader=loader, index=mr_index,
                                offset=page * PAGE_SIZE, limit=PAGE_SIZE,
                                categories=_mr_categories(category) if category else None)
-        mr_cards = [_mr_card(h) for h in hits]
+        mr_cards = [_mr_card(h, loader) for h in hits]
 
     # Fusión sin duplicados: CurseForge primero (fuente principal); de Modrinth solo lo que no esté ya.
     merged: list[dict] = []
@@ -129,7 +130,7 @@ def search(curseforge, modrinth, *, query: str, category: str | None, sort: str,
     return merged
 
 
-def detail(curseforge, modrinth, *, source: str, project_id: str) -> dict:
+def detail(curseforge, modrinth, *, source: str, project_id: str, loader: str | None = None) -> dict:
     """Descripción (limpia), capturas y enlaces de un mod."""
     if source == CF and curseforge is not None:
         info = curseforge.mods([int(project_id)]).get(int(project_id)) or {}
@@ -146,7 +147,7 @@ def detail(curseforge, modrinth, *, source: str, project_id: str) -> dict:
         return {
             "html": markdown_to_html(p.get("body"), flag=False),
             "images": [u for u in (_safe_url(g.get("url"), image=True) for g in p.get("gallery") or []) if u][:8],
-            "links": {"page": f"https://modrinth.com/mod/{p.get('slug') or project_id}",
+            "links": {"page": mr_project_url(p.get('slug') or project_id, loader),
                       "source": _safe_url(p.get("source_url")), "issues": _safe_url(p.get("issues_url")),
                       "wiki": _safe_url(p.get("wiki_url"))},
         }

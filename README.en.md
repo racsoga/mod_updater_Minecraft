@@ -43,6 +43,7 @@ Mod Updater checks your Minecraft `mods` folder, recognises each mod by its fing
 - **Can I move to another Minecraft version?**: how many of your mods already exist for it and, if you like it, a new profile for that version without touching the current one.
 - **Prepare the server**: compare your profile with the server's and copy only what the server needs (without client-only mods).
 - **Share the configuration too**: export the list with the `config` folder so the other person gets the same mods **and** the same settings. Backups also keep the configuration.
+- **Resource packs and shaders**: *My mods* and *Explore* have a **Type** selector (Mods · Resource packs · Shaders). They are updated and installed just like mods, with a backup and Undo, and it warns you if your shaders won't show because Iris or Oculus is missing.
 - **See the changes before updating**: the notes of every version between yours and the new one, highlighting possible world-breaking changes.
 
 <p align="center">
@@ -197,7 +198,7 @@ These are automatic rules based on CurseForge and Modrinth data, not expert advi
 ## Privacy
 
 - **No telemetry or analytics.** The app doesn't send usage data to anyone.
-- To identify your mods it sends CurseForge and Modrinth the **fingerprint** (hash) of each `.jar` file, not the file or your data.
+- To identify your mods, resource packs and shaders it sends CurseForge and Modrinth the **fingerprint** (hash) of each `.jar` or `.zip` file, not the file or your data.
 - It only connects to `api.curseforge.com`, `api.modrinth.com` and their download and image servers (`forgecdn.net`, `modrinth.com`).
 - Also, at most once a day it checks `api.github.com` for a new version of Mod Updater (nothing of yours is sent). Turn it off in *Settings → Tell me when there's a new version of Mod Updater*.
 - What it stores stays on your PC: settings in `%APPDATA%\mod_updater`, the key in Credential Manager and backups in `.minecraft\mods_backup`.

@@ -133,7 +133,7 @@ def test_suggest_plan_s3(tmp_path, monkeypatch):
     assert plan["removals"] == ["JEI"]
     assert plan["kept"] == ["No se quita Balm: lo necesita Waystones, que vas a añadir."]
     started = []
-    a._apply = lambda chosen, s, index: started.append([(r.name, r.kind) for r in chosen])
+    a._apply = lambda chosen, s, index, **kw: started.append([(r.name, r.kind) for r in chosen])
     assert a.install_start()["ok"] and started == [[("Waystones", INSTALL), ("JEI", "remove")]]
 
 

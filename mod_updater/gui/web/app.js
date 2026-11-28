@@ -182,7 +182,8 @@ async function saveSetup(useCurseforge) {
     }
     state = res.state;
     applyStrings(state.lang, state.strings);
-    startScan();
+    for (const k of KINDS) VIEWS[k] = null;  // carpeta o versión pueden haber cambiado
+    startScan("mods");
   } finally {
     btn.disabled = false;
   }
@@ -190,17 +191,53 @@ async function saveSetup(useCurseforge) {
 
 /* ================================================================ escaneo */
 
+/* ---------------------------------------------------------------- tipo: mods, resource packs, shaders */
+
+const KINDS = ["mods", "resourcepacks", "shaderpacks"];
+let KIND = "mods";   // lo que muestra Mis mods
+const VIEWS = {};    // última revisión de cada tipo (la de mods también está en DATA)
+// Texto según el tipo: "ui.head_updates" -> "shaderpacks.head_updates"; "ex.deck" -> "shaderpacks.ex_deck".
+const tk = (key, params = {}, kind = KIND) => (kind === "mods" ? t(key, params)
+  : t(`${kind}.${key.replace(/^ui\./, "").replace(/^ex\./, "ex_")}`, params));
+const rowsOf = kind => (kind === KIND ? MODS : (VIEWS[kind] ? VIEWS[kind].rows : []));
+const modRows = () => rowsOf("mods");  // Diagnóstico y la búsqueda por mitades: siempre mods
+
+function kindButtons(current) {
+  return KINDS.map(k => `<button type="button" data-kind="${k}" aria-pressed="${k === current}">${esc(t(`kind.${k}`))}</button>`).join("");
+}
+
+// Tras Deshacer o restaurar, las carpetas han cambiado: hay que volver a revisar cualquier tipo.
+function forgetViews() {
+  for (const k of KINDS) VIEWS[k] = null;
+  DATA = null;
+}
+
+function setKind(kind) {
+  if (kind === KIND || !KINDS.includes(kind)) return;
+  KIND = kind;
+  picking = false; PICK.clear();
+  if (VIEWS[kind]) showResults(VIEWS[kind]); else startScan(kind);
+}
+
 const STEPS = ["read", "cf", "mr", "deps"];
 const BASE = { read: 0, cf: 60, mr: 75, deps: 90 };
 
-function startScan() {
+async function startScan(kind) {
+  if (typeof kind === "string" && KINDS.includes(kind)) KIND = kind;  // desde un botón llega el evento
+  $("#scan-title").textContent = tk("ui.scan_title");
+  $("#step-read").textContent = tk("ui.step_read");
+  $('#scan-steps [data-step="deps"]').hidden = KIND !== "mods";  // los packs no tienen dependencias
   $("#scan-error").hidden = true;
   $("#scan-label").textContent = t("ui.scan_preparing");
   setProgress(0);
   for (const li of document.querySelectorAll("#scan-steps li")) li.className = "";
   $(".step-cf").textContent = state.has_key && state.settings.use_curseforge ? t("ui.step_cf") : t("ui.step_cf_skipped");
   show("scan");
-  api().start_scan();
+  if (!(await api().start_scan(KIND))) {  // otra tarea en marcha (p. ej. Explorar revisando packs)
+    $("#scan-error-text").textContent = t("scan.busy");
+    $("#scan-error").hidden = false;
+    $("#scan-label").textContent = t("ui.scan_unfinished");
+  }
 }
 
 function setProgress(pct) {
@@ -237,17 +274,29 @@ const FILTERS = [
   { key: "pin", label: "ui.filter_pin", match: m => m.s === "pin", hideEmpty: true },
   { key: "off", label: "ui.filter_off", match: m => m.off, hideEmpty: true },
 ];
-const toggleable = m => !!m.file && m.s !== "unreadable";  // instalado y legible: se puede activar/desactivar
+// Instalado y legible: se puede activar/desactivar (solo mods: los packs se activan dentro del juego).
+const toggleable = m => KIND === "mods" && !!m.file && m.s !== "unreadable";
 let picking = false;
 const PICK = new Set();  // ids marcados en el modo "Activar o desactivar varios"
 const arrow = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 1.8 8.4 6l-4.2 4.2-1-1L6.4 6 3.2 2.8z"/></svg>';
 
-let DATA = null, MODS = [], byName = {};
+let DATA = null, CUR = null, MODS = [], byName = {};  // DATA: revisión de mods; CUR: la que se ve
 let filter = "all", query = "", okOpen = false;
 
 function showResults(data) {
+  const kind = data.kind || "mods";
+  VIEWS[kind] = data;
+  if (kind === "mods") DATA = data;
+  if (kind !== KIND) {  // llegó la revisión de otro tipo: se guarda para cuando se elija
+    if (!$("#screen-scan").hidden) startScan(KIND);  // y si se esperaba la de este, se pide
+    return;
+  }
   picking = false; PICK.clear();  // las filas cambian: lo marcado antes apuntaría a otros mods
-  DATA = data;
+  CUR = data;
+  $("#kinds").innerHTML = kindButtons(KIND);
+  $("#btn-pick").hidden = KIND !== "mods";
+  $("#q").placeholder = tk("ui.search");
+  $("#q").previousElementSibling.previousElementSibling.textContent = tk("ui.search");  // etiqueta para lectores de pantalla
   checkDiagNew();
   checkBisectPending();
   MODS = data.rows;
@@ -256,7 +305,10 @@ function showResults(data) {
   $("#q").value = "";
   setTopbarEnv(data.env);
   // Cabecera: solo lo que afecta a lo que ves (p. ej. revisión sin key).
-  $("#notices").innerHTML = (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
+  // Shaders sin Iris ni Oculus: no se verían. Se avisa con un atajo para buscar el cargador.
+  const noLoader = kind === "shaderpacks" && !data.shader_loader
+    ? `<li class="bad"><span>${esc(t("sh.no_loader"))} <button class="linkbtn" type="button" data-find-loader>${esc(t("sh.find_loader"))}</button></span></li>` : "";
+  $("#notices").innerHTML = noLoader + (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
     + data.notices.map(n => `<li>${esc(n)}</li>`).join("");
   // Detalles: avisos que no requieren nada de ti.
   $("#details").hidden = !data.details.length;
@@ -370,8 +422,9 @@ function render() {
     if (open) html += items.map(row).join("");
   }
   $("#list").innerHTML = html || (!MODS.length
-    ? `<div class="empty">${esc(t("ui.list_empty"))} <button class="linkbtn" type="button" data-go-settings>${esc(t("ui.open_settings"))}</button></div>`
-    : `<div class="empty">${esc(t("ui.no_match", { query }))} <button class="linkbtn" type="button" data-clear>${esc(t("ui.clear_search"))}</button></div>`);
+    ? (KIND === "mods" ? `<div class="empty">${esc(t("ui.list_empty"))} <button class="linkbtn" type="button" data-go-settings>${esc(t("ui.open_settings"))}</button></div>`
+      : `<div class="empty">${CUR && CUR.missing_folder ? "" : `${esc(tk("ui.list_empty"))} `}<button class="linkbtn" type="button" data-go-explore>${esc(t("ui.tab_explore"))}</button></div>`)
+    : `<div class="empty">${esc(tk("ui.no_match", { query }))} <button class="linkbtn" type="button" data-clear>${esc(t("ui.clear_search"))}</button></div>`);
 
   const master = $("[data-all]");
   if (master) {
@@ -455,18 +508,19 @@ function summary() {
   const ups = MODS.filter(m => m.s === "up"), deps = MODS.filter(m => m.s === "dep");
   const okN = MODS.filter(m => m.s === "ok").length, attN = MODS.filter(isAttention).length;
 
-  if (!MODS.length) {  // carpeta sin mods
-    $("#headline").textContent = t("ui.head_empty");
-    $("#deck").textContent = t("ui.deck_empty");
+  if (!MODS.length) {  // carpeta sin mods (o sin packs; o todavía sin carpeta de packs)
+    const missing = CUR && CUR.missing_folder;
+    $("#headline").textContent = tk(missing ? "ui.head_missing" : "ui.head_empty");
+    $("#deck").textContent = tk(missing ? "ui.deck_missing" : "ui.deck_empty");
     $("#go").hidden = true;
     $("#btn-recheck").hidden = false;
-    $("#summary").innerHTML = `<span class="count">${esc(t("ui.head_empty"))}</span>`;
+    $("#summary").innerHTML = `<span class="count">${esc(tk(missing ? "ui.head_missing" : "ui.head_empty"))}</span>`;
     return;
   }
   let head;
   if (!ups.length && !deps.length) head = t("ui.head_all_ok");
   else if (ups.length && deps.length) head = t("ui.head_both", { updates: t("ui.head_updates", { count: ups.length }), deps: t("ui.head_deps", { count: deps.length }) });
-  else head = ups.length ? t("ui.head_updates", { count: ups.length }) : t("ui.head_deps", { count: deps.length });
+  else head = ups.length ? tk("ui.head_updates", { count: ups.length }) : t("ui.head_deps", { count: deps.length });
   $("#headline").textContent = head.charAt(0).toUpperCase() + head.slice(1) + ".";
   const depLines = deps.map(d => t("ui.deck_dep", { dep: d.name, names: joinList(d.neededBy) })).join(" ");
   $("#deck").innerHTML = `<b>${esc(t("ui.deck_ok", { count: okN }))}</b> `
@@ -486,16 +540,16 @@ function summary() {
   const selUp = sel.filter(m => m.s === "up").length, selDep = sel.filter(m => m.s === "dep").length;
   const btn = $("#go");
   btn.disabled = sel.length === 0 || bisectActive;
-  btn.textContent = !sel.length ? t("ui.go_choose")
+  btn.textContent = !sel.length ? tk("ui.go_choose")
     : selDep && selUp ? t("ui.go_both", { updates: selUp, installs: selDep })
     : selDep ? t("ui.go_install", { count: selDep })
-    : t("ui.go_update", { count: selUp });
+    : tk("ui.go_update", { count: selUp });
 
   const broken = deps.flatMap(depsBrokenBy);
   const warn = broken.length
     ? `<span class="warn">${esc(t("ui.dep_warning", { dep: joinList(deps.filter(d => !d.checked).map(d => d.name)), names: joinList(broken) }))}</span>` : "";
   $("#summary").innerHTML = `<span class="count">${esc(t("ui.selected", { count: ups.length + deps.length, selected: sel.length }))}</span>`
-    + (bisectActive ? `<span class="warn">${esc(t("bs.busy"))}</span>` : warn || `<span class="safe">${esc(t("ui.safe"))}</span>`);
+    + (bisectActive ? `<span class="warn">${esc(t("bs.busy"))}</span>` : warn || `<span class="safe">${esc(tk("ui.safe"))}</span>`);
 }
 
 /* ================================================================ actualizando / final */
@@ -504,12 +558,13 @@ let APPLY = [];  // filas que se están aplicando
 
 async function startApply() {
   const chosen = MODS.filter(m => m.checked);
-  const res = await api().apply(chosen.map(m => m.id));
+  const res = await api().apply(chosen.map(m => m.id), KIND, CUR ? CUR.gen ?? null : null);
   if (!res.ok) {
     $("#summary").innerHTML = `<span class="count">${esc(t("ui.cannot_start"))}</span><span class="warn">${esc(res.message)}</span>`;
     return;
   }
   APPLY = chosen.map(m => ({ ...m, state: "queued", message: "" }));
+  applyTexts(KIND);
   $("#apply-label").textContent = t("ui.apply_count", { done: 0, count: APPLY.length });
   $("#apply-bar > span").style.width = "0%";
   renderApply();
@@ -535,13 +590,18 @@ function onApplyProgress(p) {
   renderApply();
 }
 
+let DONE_KIND = "mods";  // tipo de lo último aplicado (para "Abrir carpeta" y "Volver a revisar")
+
 function showDone(r) {
+  const kind = r.kind || "mods";
+  DONE_KIND = kind;
+  $("#btn-open-folder").textContent = tk("ui.open_folder", {}, kind);
   const parts = [];
-  if (r.updated) parts.push(t("ui.done_updated", { count: r.updated }));
-  if (r.added) parts.push(t("ui.done_added", { count: r.added }));  // elegidos en Explorar
+  if (r.updated) parts.push(tk("ui.done_updated", { count: r.updated }, kind));
+  if (r.added) parts.push(tk("ui.done_added", { count: r.added }, kind));  // elegidos en Explorar
   if (r.removed) parts.push(t("ui.done_removed", { count: r.removed }));  // quitados (están en la copia)
   if (r.installed) parts.push(t("ui.done_installed", { count: r.installed }));  // dependencias
-  const title = parts.length ? parts.join(t("ui.and")) : t("ui.done_none");
+  const title = parts.length ? parts.join(t("ui.and")) : tk("ui.done_none", {}, kind);
   $("#done-title").textContent = title.charAt(0).toUpperCase() + title.slice(1) + ".";
   const deck = [];
   if (r.error) deck.push(r.error);
@@ -555,7 +615,10 @@ function showDone(r) {
   $("#done-failed").hidden = !r.failed.length;
   $("#done-failed-title").textContent = t("ui.done_failed", { count: r.failed.length });
   $("#done-failed-list").innerHTML = r.failed.map(f => `<li><b>${esc(f.name)}</b>: ${esc(f.message)}</li>`).join("");
-  if (!r.created) DATA = null;  // la revisión anterior ya no vale (salvo si se llenó otro perfil)
+  if (!r.created) {  // la revisión de ese tipo ya no vale (salvo si se llenó otro perfil)
+    VIEWS[kind] = null;
+    if (kind === "mods") DATA = null;
+  }
   show("done");
 }
 
@@ -602,13 +665,19 @@ document.addEventListener("click", async e => {
   if (ext) { e.preventDefault(); api().open_url(ext.getAttribute("href")); return; }
   const f = el.closest("[data-f]");
   if (f) { filter = f.dataset.f; render(); return; }
+  const k = el.closest("#kinds [data-kind]");
+  if (k) { setKind(k.dataset.kind); return; }
+  const ek = el.closest("#ex-kinds [data-kind]");
+  if (ek) { exSetKind(ek.dataset.kind); return; }
+  if (el.closest("[data-find-loader]")) { findShaderLoader(); return; }
+  if (el.closest("[data-go-explore]")) { exSetKind(KIND, false); openTab("explore"); return; }
   if (el.closest("[data-ok]")) { okOpen = !okOpen; render(); return; }
   if (el.closest("[data-clear]")) { $("#q").value = ""; query = ""; render(); $("#q").focus(); return; }
   if (el.closest("[data-go-settings]")) { openSetup("settings"); return; }
   const cl = el.closest("[data-cl]");
   if (cl) { openChangelog(Number(cl.dataset.cl), cl); return; }
   const sw = el.closest("[data-toggle]");
-  if (sw) { const m = MODS[Number(sw.dataset.toggle)]; if (m) setEnabled([m.id], m.off); return; }
+  if (sw && KIND === "mods") { const m = MODS[Number(sw.dataset.toggle)]; if (m) setEnabled([m.id], m.off); return; }
 });
 
 /* ================================================================ changelog */
@@ -623,11 +692,14 @@ document.addEventListener("keydown", e => {
 let clReturn = null;   // botón al que vuelve el foco al cerrar
 let clSeq = 0;         // descarta respuestas de una petición anterior (red lenta)
 let clId = null;       // fila abierta en el panel
+let clKind = "mods";   // y su tipo (mods, resource packs o shaders)
 
-async function openChangelog(id, trigger) {
-  const m = MODS[id];
+async function openChangelog(id, trigger, kind = KIND) {
+  const m = rowsOf(kind)[id];
+  if (!m) return;
   clReturn = trigger;
   clId = id;
+  clKind = kind;
   $("#cl-title").textContent = t(m.cl ? "cl.title" : "cl.versions_of", { name: m.name });
   $("#cl-range").textContent = m.to ? `${m.from || ""} → ${m.to}` : (m.from || "");
   $("#cl-body").innerHTML = `<div id="cl-pin"></div><div id="cl-notes">${m.cl ? `<p class="cl-loading">${esc(t("cl.loading"))}</p>` : ""}</div><div id="cl-versions"></div>`;
@@ -637,7 +709,7 @@ async function openChangelog(id, trigger) {
   const seq = ++clSeq;
   if (m.vers) loadVersions(id, seq);
   if (!m.cl) return;
-  const res = await api().changelog(id);
+  const res = await api().changelog(id, kind);
   if ($("#cl-drawer").hidden || seq !== clSeq) return;  // se cerró o se abrió otro mientras cargaba
   renderChangelog(res);
 }
@@ -646,7 +718,7 @@ async function openChangelog(id, trigger) {
 async function loadVersions(id, seq) {
   const box = $("#cl-versions");
   box.innerHTML = `<p class="cl-loading">${esc(t("cl.loading"))}</p>`;
-  const res = await api().versions_for(id);
+  const res = await api().versions_for(id, clKind);
   if ($("#cl-drawer").hidden || seq !== clSeq) return;
   renderPin(id, res);
   if (!res.ok) { box.innerHTML = `<p class="cl-error">${esc(res.message)}</p>`; return; }
@@ -675,23 +747,25 @@ function renderPin(id, res) {
 }
 
 async function setPin(id, on, reason = "") {
-  const res = await api().pin_set(id, on, reason);
+  const kind = clKind;
+  const res = await api().pin_set(id, on, reason, kind);
   if (!res.ok) { $("#cl-pin").insertAdjacentHTML("beforeend", `<p class="cl-error">${esc(res.message)}</p>`); return; }
   closeChangelog();
-  startScan();  // el plan cambia: un mod fijado sale de "Actualizar todo" (y vuelve al soltarlo)
+  startScan(kind);  // el plan cambia: un mod fijado sale de "Actualizar todo" (y vuelve al soltarlo)
 }
 
 async function rollbackTo(btn) {
   btn.disabled = true;
-  const res = await api().rollback(clId, btn.dataset.rollback);
+  const res = await api().rollback(clId, btn.dataset.rollback, clKind);
   if (!res.ok) {
     btn.disabled = false;
     $("#cl-versions .cl-error")?.remove();  // un solo aviso, el último
     $("#cl-versions").insertAdjacentHTML("afterbegin", `<p class="cl-error">${esc(res.message)}</p>`);
     return;
   }
+  const kind = clKind;
   closeChangelog();
-  startApplyRows(res.rows);
+  startApplyRows(res.rows, kind);
 }
 
 function renderChangelog(res) {
@@ -785,9 +859,10 @@ function applyBisectLock() {
 }  // la búsqueda por mitades cambió archivos: Mis mods se vuelve a revisar
 
 function goMods() {
-  if (modsStale) { modsStale = false; startScan(); return; }
-  if (modsScreen && modsScreen !== "apply") show(modsScreen);
-  else if (DATA) showResults(DATA);
+  if (modsStale) { modsStale = false; VIEWS.mods = null; startScan("mods"); return; }
+  if (modsScreen === "results" && !VIEWS[KIND]) startScan();  // tras Deshacer: lo que se veía ya no vale
+  else if (modsScreen && modsScreen !== "apply") show(modsScreen);
+  else if (VIEWS[KIND]) showResults(VIEWS[KIND]);
   else startScan();
 }
 
@@ -832,11 +907,12 @@ async function switchProfile(id) {
   if (!res.ok) { $("#prof-help").className = "help bad"; $("#prof-help").textContent = res.message; renderProfileSelect(); return; }
   setState(res.state);
   // Lo revisado, analizado y buscado era del perfil anterior.
-  DATA = null; MODS = []; modsScreen = null; anSelected = null; picking = false; PICK.clear();
-  EX.cards = []; EX.started = false; BASKET.clear(); renderBasket();
+  DATA = null; CUR = null; MODS = []; modsScreen = null; anSelected = null; picking = false; PICK.clear();
+  for (const k of KINDS) { VIEWS[k] = null; BASKETS[k].clear(); }
+  EX.cards = []; EX.started = false; renderBasket();
   $("#ex-results").innerHTML = ""; $("#ex-status").textContent = ""; $("#ex-more").hidden = true;
   SG = { loaded: false, result: null };
-  startScan();
+  startScan("mods");
 }
 
 function setState(next) {
@@ -957,8 +1033,14 @@ function mlHelp(text, bad = false) {
   $("#ml-help").textContent = text;
 }
 
-function startApplyRows(rows) {
+function applyTexts(kind) {
+  $("#apply-title").textContent = tk("ui.apply_title", {}, kind);
+  $("#apply-deck").textContent = tk("ui.apply_deck", {}, kind);
+}
+
+function startApplyRows(rows, kind = "mods") {
   APPLY = rows.map(r => ({ ...r, state: "queued", message: "" }));
+  applyTexts(kind);
   $("#apply-label").textContent = t("ui.apply_count", { done: 0, count: APPLY.length });
   $("#apply-bar > span").style.width = "0%";
   renderApply();
@@ -1050,13 +1132,45 @@ function wireModlist() {
 
 /* ================================================================ explorar */
 
-const BASKET = new Map();    // clave "fuente:id" -> tarjeta
+// Una cesta por tipo: lo que se instala de una vez va a una sola carpeta (mods, resourcepacks o shaderpacks).
+const BASKETS = { mods: new Map(), resourcepacks: new Map(), shaderpacks: new Map() };
+let BASKET = BASKETS.mods;   // clave "fuente:id" -> tarjeta
+let EXKIND = "mods";
 let EX = { cards: [], page: 0, started: false, timer: null, seq: 0 };
 const exKey = c => `${c.source}:${c.id}`;
 const fmtCompact = n => new Intl.NumberFormat(LANG, { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
+function exSetKind(kind, search = true) {
+  if (!KINDS.includes(kind)) return;
+  const changed = kind !== EXKIND;
+  EXKIND = kind;
+  BASKET = BASKETS[kind];
+  exKindTexts();
+  if (!changed) return;
+  EX.cards = []; renderExplore(); renderBasket();
+  if (search) { EX.started = true; exSearch(0); } else EX.started = false;
+}
+
+// Desde el aviso de los shaders: buscar Iris entre los mods.
+function findShaderLoader() {
+  closeExDrawer();  // desde la revisión de la cesta de shaders (la cesta se queda como estaba)
+  exSetKind("mods", false);
+  $("#ex-q").value = "Iris";
+  EX.started = true;
+  openTab("explore");
+  exSearch(0);
+}
+
+function exKindTexts() {
+  $("#ex-kinds").innerHTML = kindButtons(EXKIND);
+  $("#ex-cat-field").hidden = EXKIND !== "mods";  // las categorías son de mods
+  $("#ex-title").textContent = tk("ex.title", {}, EXKIND);
+  $("#ex-q").placeholder = tk("ex.search_placeholder", {}, EXKIND);
+}
+
 function openExplore() {
   show("explore");
+  exKindTexts();
   if (!$("#ex-cat").options.length) {
     const cats = ["tecnologia", "magia", "aventura", "mundo", "mobs", "construccion", "almacenamiento", "comida",
       "mapas", "calidad_vida", "rendimiento", "librerias"];
@@ -1067,8 +1181,8 @@ function openExplore() {
 }
 
 function exOpts(page) {
-  return { query: $("#ex-q").value, category: $("#ex-cat").value, sort: $("#ex-sort").value,
-           hide_installed: $("#ex-hide").checked, page };
+  return { query: $("#ex-q").value, category: EXKIND === "mods" ? $("#ex-cat").value : "", sort: $("#ex-sort").value,
+           hide_installed: $("#ex-hide").checked, page, kind: EXKIND };
 }
 
 async function exSearch(page) {
@@ -1078,11 +1192,11 @@ async function exSearch(page) {
   const res = await api().explore_search(exOpts(page));
   if (seq !== EX.seq) return;
   if (!res.ok) { $("#ex-status").textContent = res.message; if (!page) $("#ex-results").innerHTML = ""; return; }
-  $("#ex-deck").textContent = t("ex.deck", { loader: res.env.loader, version: res.env.minecraft_version });
+  $("#ex-deck").textContent = tk("ex.deck", { loader: res.env.loader, version: res.env.minecraft_version }, EXKIND);
   const seen = new Set(page ? EX.cards.map(exKey) : []);
   EX.cards = (page ? EX.cards : []).concat(res.cards.filter(c => !seen.has(exKey(c))));
   EX.page = page;
-  $("#ex-status").textContent = EX.cards.length ? t("ex.count", { count: EX.cards.length }) : t("ex.none");
+  $("#ex-status").textContent = EX.cards.length ? tk("ex.count", { count: EX.cards.length }, EXKIND) : tk("ex.none", {}, EXKIND);
   $("#ex-more").hidden = !res.more;
   renderExplore();
 }
@@ -1101,7 +1215,7 @@ function exCard(c, i) {
       <p class="ex-author">${esc(c.author ? t("ex.by", { author: c.author }) : "")}</p>
       <p class="ex-sum">${esc(c.summary)}</p>
       <p class="ex-meta">
-        <span class="ex-cat">${catIcon(c.cat, 14)}${esc(t(`cat.${c.cat}`))}</span>
+        ${EXKIND === "mods" ? `<span class="ex-cat">${catIcon(c.cat, 14)}${esc(t(`cat.${c.cat}`))}</span>` : ""}
         <span>${esc(t("ex.downloads", { n: fmtCompact(c.downloads) }))}</span>
         ${updated ? `<span>${esc(t("ex.updated", { date: updated }))}</span>` : ""}
         <span>${esc(c.source === "curseforge" ? "CurseForge" : "Modrinth")}</span>
@@ -1124,7 +1238,7 @@ function toggleBasket(c) {
 
 function renderBasket() {
   $("#ex-basket").hidden = $("#screen-explore").hidden || !BASKET.size;
-  $("#ex-basket-count").textContent = t("ex.basket_count", { count: BASKET.size });
+  $("#ex-basket-count").textContent = tk("ex.basket_count", { count: BASKET.size }, EXKIND);
   $("#ex-basket-list").innerHTML = [...BASKET.values()].map(c =>
     `<li>${esc(c.name)} <button class="ex-x" type="button" data-ex-remove="${esc(exKey(c))}" aria-label="${esc(t("ex.remove", { name: c.name }))}">×</button></li>`).join("");
   $("#ex-basket-go").textContent = t("ex.basket_go", { count: BASKET.size });
@@ -1157,7 +1271,7 @@ function closeExDrawer() {
 async function openExDetail(c) {
   openExDrawer(c.name, c.author ? t("ex.by", { author: c.author }) : "", c.icon);
   const seq = exSeqDrawer;
-  const d = await api().explore_detail(c.source, c.id);
+  const d = await api().explore_detail(c.source, c.id, EXKIND);
   if ($("#ex-drawer").hidden || seq !== exSeqDrawer) return;
   if (!d.ok) { $("#ex-d-body").innerHTML = `<p class="cl-error">${esc(d.message)}</p>`; return; }
   const inst = d.install;
@@ -1181,10 +1295,11 @@ async function openExDetail(c) {
 }
 
 async function reviewBasket() {
-  openExDrawer(t("ex.review_title"), t("ex.basket_count", { count: BASKET.size }));
+  openExDrawer(t("ex.review_title"), tk("ex.basket_count", { count: BASKET.size }, EXKIND));
   const seq = exSeqDrawer;
-  const res = await api().install_plan([...BASKET.values()].map(c => ({ source: c.source, id: c.id, name: c.name })));
+  const res = await api().install_plan([...BASKET.values()].map(c => ({ source: c.source, id: c.id, name: c.name })), EXKIND);
   // Tras instalar, la próxima visita a Explorar vuelve a buscar ("Ya instalado" cambia).
+  res.kind = EXKIND;
   if (seq === exSeqDrawer) renderPlanReview(res, () => { BASKET.clear(); renderBasket(); EX.started = false; });
 }
 
@@ -1198,7 +1313,9 @@ function renderPlanReview(res, onStart) {
   const mine = installs.filter(r => !r.neededBy.length), deps = installs.filter(r => r.neededBy.length);
   const removals = res.rows.filter(r => r.s === "rm");
   const ver = r => [r.to, r.size ? fmtSize(r.size) : ""].filter(Boolean).join(" · ");
-  $("#ex-d-body").innerHTML = (res.overlaps || []).map(o => `<p class="ex-note warn">${esc(o)}</p>`).join("")
+  const noLoader = res.no_shader_loader
+    ? `<p class="ex-note warn">${esc(t("sh.no_loader"))} <button class="linkbtn" type="button" data-find-loader>${esc(t("sh.find_loader"))}</button></p>` : "";
+  $("#ex-d-body").innerHTML = noLoader + (res.overlaps || []).map(o => `<p class="ex-note warn">${esc(o)}</p>`).join("")
     + list(t("ex.will_install"), mine.map(r => li(r.name, ver(r))))
     + list(t("ex.will_add_deps"), deps.map(r => li(r.name, `${ver(r)} · ${t("ui.needed_by", { names: r.neededBy.join(", ") })}`)))
     + (installs.length && res.size ? `<p class="ex-total">${esc(t("ex.total_size", { size: fmtSize(res.size), count: installs.length }))}</p>` : "")
@@ -1208,7 +1325,7 @@ function renderPlanReview(res, onStart) {
     + list(t("ex.cant_blocked"), res.blocked.map(b => li(b.name, b.reason)))
     + list(t("ex.cant_unavailable"), res.unavailable.map(n => li(n)))
     + list(t("ex.already"), res.already.map(n => li(n)))
-    + `<p class="an-hint">${esc(t("ex.safe"))}</p>`;
+    + `<p class="an-hint">${esc(tk("ex.safe", {}, res.kind || "mods"))}</p>`;
   $("#ex-d-foot").innerHTML = res.rows.length
     ? `<button class="btn-secondary" type="button" id="ex-d-cancel">${esc(t("ui.cancel"))}</button>
        <button class="btn-primary" type="button" id="ex-d-install">${esc(t("sg.apply_n", { count: res.rows.length }))}</button>` : "";
@@ -1219,7 +1336,7 @@ function renderPlanReview(res, onStart) {
     if (!go.ok) { $("#ex-d-body").insertAdjacentHTML("afterbegin", `<p class="cl-error">${esc(go.message)}</p>`); return; }
     closeExDrawer();
     if (onStart) onStart();
-    startApplyRows(res.rows);
+    startApplyRows(res.rows, res.kind || "mods");
   });
 }
 
@@ -1641,12 +1758,13 @@ function wire() {
     $("#key-help").textContent = fresh.error || t("ui.key_forgotten");
   });
   $("#go").addEventListener("click", startApply);
-  $("#btn-open-folder").addEventListener("click", () => api().open_mods_folder());
-  $("#btn-check-again").addEventListener("click", startScan);
+  $("#btn-open-folder").addEventListener("click", () => api().open_mods_folder(DONE_KIND));
+  $("#btn-check-again").addEventListener("click", () => startScan(DONE_KIND));
   $("#btn-undo").addEventListener("click", async () => {
     const btn = $("#btn-undo");
     btn.disabled = true;
     const res = await api().undo_last();
+    forgetViews();
     const help = $("#undo-help");
     help.className = `help undo-help ${res.ok ? "ok" : "bad"}`;
     help.textContent = [res.message, ...(res.errors || [])].join(" ");
@@ -1657,6 +1775,7 @@ function wire() {
   });
   $("#btn-undo-last").addEventListener("click", async () => {
     const res = await api().undo_last();
+    forgetViews();
     $("#backups-help").className = `help ${res.ok ? "ok" : "bad"}`;
     $("#backups-help").textContent = [res.message, ...(res.errors || [])].join(" ");
     refreshBackups(false);
@@ -1693,6 +1812,7 @@ function wireRecover() {
     const btn = $("#btn-restore");
     btn.disabled = true;
     const res = await api().restore_interrupted();
+    forgetViews();
     const help = $("#recover-help");
     help.className = `help undo-help ${res.ok ? "ok" : "bad"}`;
     help.textContent = [res.message, ...(res.errors || [])].join(" ");
@@ -1791,12 +1911,12 @@ async function diagAction(btn) {
     return;
   }
   if (res.open_versions !== undefined) {  // "Volver a una versión anterior": el panel de Versiones de Mis mods
-    if (MODS[res.open_versions]) openChangelog(res.open_versions, btn);
+    if (modRows()[res.open_versions]) openChangelog(res.open_versions, btn, "mods");
     return;
   }
   if (res.rows && res.rows.length && res.total !== undefined) { startApplyRows(res.rows); return; }
   // Activar/desactivar: hecho al momento. Se vuelve a revisar para que Mis mods lo refleje.
-  startScan();
+  startScan("mods");
 }
 
 /* ---------------------------------------------------------------- búsqueda por mitades */
@@ -1823,7 +1943,7 @@ async function openBisect() {
   $("#bs-title").textContent = t("bs.title");
   $("#bs-deck").textContent = t("bs.deck");
   bsShow("intro");
-  const mods = MODS.filter(bisectable);
+  const mods = modRows().filter(bisectable);
   if (!mods.length) {
     $("#bs-stats").textContent = t("dg.need_scan");
     $("#bs-start").disabled = true;
@@ -1857,16 +1977,16 @@ function renderBisect(st) {
     $("#bs-combo").hidden = !st.result.length;
     const acts = [];
     if (st.result_rows.length) acts.push(`<button class="btn-primary" type="button" id="bs-disable">${esc(t("dg.act_disable", { names: joinList(st.result) }))}</button>`);
-    if (one && st.result_rows.length && MODS[st.result_rows[0]] && MODS[st.result_rows[0]].vers)
+    if (one && st.result_rows.length && modRows()[st.result_rows[0]] && modRows()[st.result_rows[0]].vers)
       acts.push(`<button class="btn-secondary" type="button" id="bs-versions">${esc(t("bs.versions", { name: st.result[0] }))}</button>`);
     acts.push(`<button class="btn-secondary" type="button" id="bs-done">${esc(t("bs.back"))}</button>`);
     $("#bs-result-actions").innerHTML = acts.join("");
     $("#bs-disable")?.addEventListener("click", async () => {
       const res = await api().mods_set_enabled(st.result_rows, false, "with");
       if (!res.ok) { bsError(res.message || ""); return; }
-      startScan();
+      startScan("mods");
     });
-    $("#bs-versions")?.addEventListener("click", e => openChangelog(st.result_rows[0], e.currentTarget));
+    $("#bs-versions")?.addEventListener("click", e => openChangelog(st.result_rows[0], e.currentTarget, "mods"));
     $("#bs-done").addEventListener("click", openDiag);
     return;
   }

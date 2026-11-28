@@ -134,7 +134,8 @@ def friendly_error(exc: BaseException) -> str:
 
 
 def apply_one(
-    res: Resolution, mods_dir: Path, backup_dir: Path, session_for: SessionFor, on_state=None, before_change=None
+    res: Resolution, mods_dir: Path, backup_dir: Path, session_for: SessionFor, on_state=None, before_change=None,
+    ext: str = ".jar",
 ) -> Outcome:
     """Actualiza (si hay jar viejo) o instala (si `res.mod` es None) un mod.
 
@@ -151,7 +152,8 @@ def apply_one(
     new_name = res.new_file_name or ""
     if not res.download_url or not new_name:
         return Outcome(res, False, t("dl.no_url"))
-    if Path(new_name).name != new_name or not new_name.lower().endswith(".jar"):
+    # `ext`: .jar en mods, .zip en resource packs y shaders; nada de rutas.
+    if Path(new_name).name != new_name or not new_name.lower().endswith(ext):
         return Outcome(res, False, t("dl.bad_name", name=new_name))
     if old is not None and not old.exists():
         return Outcome(res, False, t("dl.old_missing"))
@@ -384,13 +386,19 @@ def _mod_key(change: dict) -> tuple:
     return ("file", change.get("old_file") or change.get("new_file"))
 
 
+def _folder_of(data: dict | None, mods_dir: Path) -> Path:
+    """Carpeta de una copia: la de mods o la de resource packs o shaders (`cambios.json`)."""
+    return Path((data or {}).get("mods_dir") or mods_dir)
+
+
 def _mods_present(logs, mods_dir: Path) -> set[tuple]:
-    """Mods (por proyecto) de los que hay alguna versión en la carpeta de mods, según
-    cualquier copia: si un mod se actualizó dos veces, su versión actual sale en la última."""
+    """Mods (por proyecto) de los que hay alguna versión en su carpeta, según cualquier copia:
+    si un mod se actualizó dos veces, su versión actual sale en la última."""
     present: set[tuple] = set()
     for data in logs:
+        folder = _folder_of(data, mods_dir)
         for change in (data or {}).get("changes", []):
-            if any((mods_dir / n).exists() for n in (change.get("old_file"), change.get("new_file")) if n):
+            if any((folder / n).exists() for n in (change.get("old_file"), change.get("new_file")) if n):
                 present.add(_mod_key(change))
     return present
 
@@ -430,6 +438,7 @@ def apply_updates(
     curseforge_session: requests.Session | None,
     progress=None,
     on_state=None,
+    ext: str = ".jar",
 ) -> tuple[Path, list[Outcome]]:
     """Aplica las actualizaciones. Devuelve (carpeta de backup, resultados).
 
@@ -452,7 +461,7 @@ def apply_updates(
         notify = (lambda name, r=res: on_state(r, name)) if on_state else None
         pending: dict = {}
         outcome = apply_one(res, mods_dir, backup_dir, session_for, notify,
-                            before_change=lambda info, r=res: pending.setdefault("e", log.begin(r, info)))
+                            before_change=lambda info, r=res: pending.setdefault("e", log.begin(r, info)), ext=ext)
         log.finish(outcome, pending.get("e"))
         outcomes.append(outcome)
         if on_state:

@@ -53,6 +53,8 @@ from .. import bisect as bis
 from .. import migrate as migrate_mod
 from .. import server as server_mod
 from .. import configpack
+from .. import packs as packs_mod
+from ..packs import MODS, SHADERPACKS
 from ..deps import _current_deps, _needs
 from .. import net
 from ..downloader import (
@@ -77,7 +79,7 @@ from ..modrinth import ModrinthClient
 from ..net import ApiError
 from ..procs import minecraft_running
 from ..resolver import ACTUALIZABLE, AL_DIA, CF, DESCARGA_MANUAL, INSTALL, MR, NO_ENCONTRADO, Resolution, resolve_all
-from ..scanner import ModFile, peek_folder, scan_folder
+from ..scanner import ModFile, is_mod_file, peek_folder, scan_folder
 from ..settings import Settings, app_dir, load_settings, save_settings
 from ..versions import minecraft_versions
 
@@ -217,6 +219,13 @@ class Api:
         self._diag_cards: dict = {}         # tarjetas del último diagnóstico de cada informe (para copiar)
         self._explore_cache: dict = {}      # búsquedas recientes (no repetir peticiones al volver atrás)
         self._install: list[Resolution] = []  # plan de la cesta de Explorar, pendiente de confirmar
+        self._install_kind = MODS            # tipo de lo que hay en self._install (mods, resource packs o shaders)
+        # Revisión de resource packs y shaders, aparte de la de mods (que usan Diagnóstico, Análisis...):
+        # tipo -> (filas, estado de cada fila). Sus filas se numeran desde 0 y las llamadas llevan el tipo.
+        self._packs: dict[str, tuple[list[Resolution], list[str]]] = {}
+        self._pack_gens: dict[str, int] = {}  # número de cada revisión de packs: una vista vieja no aplica
+        self._pack_gen = 0
+        self._pack_loader: str | None = None  # Iris/Oculus visto en la última revisión de shaders
         self._import: dict | None = None    # lista importada y comparada, pendiente de confirmar
         self._window = None
         self._busy = threading.Lock()
@@ -297,9 +306,10 @@ class Api:
     def _reset_session(self) -> None:
         """Al cambiar de perfil, lo revisado del anterior ya no vale."""
         self._results, self._plan, self._rows, self._row_s = [], None, [], []
+        self._packs = {}
         self._explore_cache.clear()
         self._changelogs.clear()
-        self._install = []
+        self._install, self._install_kind = [], MODS
         self._import = None
         self._migration = None  # la comprobación de otra versión era del perfil anterior
         self._server_plan = None
@@ -425,6 +435,8 @@ class Api:
             s.backups_to_keep = max(1, int(data["backups_to_keep"] or 1))
         s.setup_done = True
         save_settings(s, self._settings_file)
+        self._packs = {}  # resourcepacks y shaderpacks cuelgan de la carpeta de mods, que puede haber cambiado
+        self._install, self._install_kind = [], MODS  # la cesta se comprobó contra la carpeta anterior
         return {"ok": True, "state": self.get_state()}
 
     def forget_key(self) -> dict:
@@ -436,15 +448,16 @@ class Api:
 
     # ------------------------------------------------------------------ revisión
 
-    def start_scan(self) -> bool:
-        if not self._busy.acquire(blocking=False):
+    def start_scan(self, kind: str = MODS) -> bool:
+        """Revisa los mods, o los resource packs o shaders (`kind`: "resourcepacks", "shaderpacks")."""
+        if kind not in packs_mod.KINDS or not self._busy.acquire(blocking=False):
             return False
-        self._run_async(self._scan)
+        self._run_async(lambda: self._scan(kind))
         return True
 
-    def _scan(self) -> None:
+    def _scan(self, kind: str = MODS) -> None:
         try:
-            self._emit("results", self._do_scan())
+            self._emit("results", self._do_scan(kind))
         except FileNotFoundError as exc:
             self._emit("error", {"message": t("scan.err_folder", error=exc)})
         except ApiError as exc:
@@ -461,21 +474,70 @@ class Api:
         key = {"offline": "net.retry_offline", "busy": "net.retry_busy"}.get(reason, "net.retry_error")
         return t(key, source=source, seconds=max(1, round(wait)))
 
-    def _do_scan(self) -> dict:
+    def _shader_loader(self, s: Settings) -> str | None:
+        """Iris, Oculus... entre los mods del perfil (de la revisión, o leyendo la carpeta si no la hay)."""
+        mods = [r.mod for r in self._results if r.mod is not None and not r.unreadable]
+        if not mods:
+            try:
+                mods = scan_folder(s.mods_path, cache_path=self._scan_cache(s.mods_path))
+            except OSError:
+                return None
+        return packs_mod.shader_loader(mods)
+
+    def _pack_view_ready(self, kind: str) -> str | None:
+        """Explorar necesita saber qué packs de ese tipo tienes: si no se han revisado, se revisa la
+        carpeta en silencio (sin la pantalla de progreso). None si está lista; si no, el motivo."""
+        if kind in self._packs:
+            return None
+        if not self._busy.acquire(blocking=False):
+            return t("apply.busy")
+        try:
+            self._do_scan(kind, quiet=True)
+        except ApiError as exc:
+            return t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")
+        except OSError as exc:
+            return t("scan.err_folder", error=exc)
+        finally:
+            net.retry_listener = None
+            self._busy.release()
+        return None
+
+    def _do_scan(self, kind: str = MODS, quiet: bool = False) -> dict:
         s = self._settings()
         i18n.set_language(s.language)
         notices: list[str] = []
+        pack = kind != MODS
+        folder = packs_mod.folder(s.mods_path, kind)
+        loader = packs_mod.LOADER.get(kind, s.loader)
 
         def progress(phase: str, label: str, done: int = 0, total: int = 0) -> None:
-            self._emit("progress", {"phase": phase, "label": label, "done": done, "total": total})
+            if not quiet:
+                self._emit("progress", {"phase": phase, "label": label, "done": done, "total": total})
+
+        def env(curseforge: bool) -> dict:
+            return {"mods_dir": str(folder), "minecraft_version": s.minecraft_version,
+                    "loader": LOADER_LABEL.get(s.loader, s.loader), "curseforge": curseforge}
+
+        extra = {"kind": kind}
+        if pack:
+            self._pack_gen += 1
+            extra["gen"] = self._pack_gen
+        if kind == SHADERPACKS:
+            extra["shader_loader"] = self._pack_loader = self._shader_loader(s)
+        if pack and not folder.is_dir():  # todavía no hay carpeta: no se crea solo por revisar
+            self._packs[kind] = ([], [])
+            self._pack_gens[kind] = self._pack_gen
+            return {"rows": [], "details": [], "warnings": [], "notices": [], "missing_folder": True,
+                    "env": env(bool(s.use_curseforge and self._get_key()[0])), **extra}
 
         progress("read", t("scan.reading"))
         unreadable: list = []
         mods = scan_folder(
-            s.mods_path,
-            cache_path=self._scan_cache(s.mods_path),
+            folder,
+            cache_path=self._scan_cache(folder),
             on_item=lambda i, n, p: progress("read", t("scan.reading_n", done=i, total=n), i, n),
             unreadable=unreadable,
+            accept=packs_mod.is_pack_file if pack else is_mod_file,
         )
         current_phase = {"code": "cf"}
         net.retry_listener = lambda host, reason, wait: progress(current_phase["code"], self._retry_label(host, reason, wait))
@@ -485,7 +547,7 @@ class Api:
         mr = self._mr_factory(DEFAULT_USER_AGENT)
         if cf is None:
             notices.append(t("notice.no_key"))
-        opts = dict(loader=s.loader, game_version=s.minecraft_version, allow_beta=s.allow_beta)
+        opts = dict(loader=loader, game_version=s.minecraft_version, allow_beta=s.allow_beta)
         labels = {"cf": t("scan.querying_cf"), "mr": t("scan.querying_mr")}
 
         def on_phase(code: str) -> None:
@@ -494,7 +556,7 @@ class Api:
 
         failed: list[str] = []
         # Jerarquía de categorías de CurseForge (caché de una semana; sin key o sin red, la caché o nada).
-        catalog = Catalog.load(self._cache() / "categories.json", curseforge=cf)
+        catalog = None if pack else Catalog.load(self._cache() / "categories.json", curseforge=cf)
         try:
             results = resolve_all(mods, curseforge=cf, modrinth=mr, on_phase=on_phase, failed=failed,
                                   catalog=catalog, **opts)
@@ -509,66 +571,89 @@ class Api:
             notices.append(t("notice.mr_down"))
 
         apply_pins(results, s.pins or {})  # los fijados no se actualizan (pins.py)
-        progress("deps", t("scan.checking_deps"))
-        current_phase["code"] = "deps"
         selected, _ = updatable(results)
-        try:
-            plan = plan_with_dependencies(results, selected, DependencyFinder(cf, mr, **opts))
-        except ApiError:
-            notices.append(t("notice.deps_unchecked"))
+        if pack:  # los packs no tienen dependencias
             plan = DepPlan(items=list(selected))
+        else:
+            progress("deps", t("scan.checking_deps"))
+            current_phase["code"] = "deps"
+            try:
+                plan = plan_with_dependencies(results, selected, DependencyFinder(cf, mr, **opts))
+            except ApiError:
+                notices.append(t("notice.deps_unchecked"))
+                plan = DepPlan(items=list(selected))
 
         # Jars que no se pudieron leer: se muestran en "Requieren atención" sin abortar la revisión.
         for path, exc in unreadable:
             mod = ModFile(path=path, file_name=path.name, size=0, sha1="", sha512="", cf_fingerprint=0)
             results.append(Resolution(mod=mod, status=NO_ENCONTRADO, unreadable=True,
                                       note=t("row.unreadable", error=friendly_error(exc))))
-        self._results, self._plan = results, plan
-        self._forget_client_state()
-
         data = serialize(results, plan, allow_beta=s.allow_beta)
-        self._rows = plan.installs + results
-        self._row_s = [row["s"] for row in data["rows"]]
+        if pack:
+            self._packs[kind] = (results, [row["s"] for row in data["rows"]])
+            self._pack_gens[kind] = self._pack_gen
+        else:
+            self._results, self._plan = results, plan
+            self._forget_client_state()
+            self._rows = plan.installs + results
+            self._row_s = [row["s"] for row in data["rows"]]
         data["notices"] = notices
-        data["env"] = {
-            "mods_dir": str(s.mods_path),
-            "minecraft_version": s.minecraft_version,
-            "loader": LOADER_LABEL.get(s.loader, s.loader),
-            "curseforge": cf is not None,
-        }
-        return data
+        data["env"] = env(cf is not None)
+        return data | extra
 
     # ------------------------------------------------------------------ acciones
 
     def _bisect_active(self) -> bool:
         return self._bisect_load() is not None
 
-    def apply(self, ids: list[int]) -> dict:
-        """Aplica los cambios elegidos (filas "up" y "dep") en segundo plano.
+    def _view(self, kind: str) -> tuple[list[Resolution], list[str]]:
+        """Filas de Mis mods de un tipo (y su estado). Las de mods son las de siempre."""
+        if kind == MODS:
+            return self._rows, self._row_s
+        return self._packs.get(kind, ([], []))
+
+    def _row(self, row_id, kind: str = MODS) -> Resolution | None:
+        rows, _ = self._view(kind)
+        try:
+            i = int(row_id)
+        except (TypeError, ValueError):
+            return None
+        return rows[i] if 0 <= i < len(rows) else None
+
+    def apply(self, ids: list[int], kind: str = MODS, gen: int | None = None) -> dict:
+        """Aplica los cambios elegidos (filas "up" y "dep") en segundo plano. `kind`: el tipo de la
+        lista (mods, resource packs o shaders).
 
         Emite "apply_progress" {id, state, message?, done, total} y al final "apply_done".
         """
-        if self._plan is None:
+        if (self._plan is None) if kind == MODS else (kind not in self._packs):
             return {"ok": False, "message": t("apply.no_scan")}
+        if kind != MODS and gen is not None and gen != self._pack_gens.get(kind):
+            return {"ok": False, "message": t("apply.no_scan")}  # la lista que se ve es de una revisión anterior
         if self._bisect_active():
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
-        chosen = [self._rows[i] for i in sorted(set(ids)) if 0 <= i < len(self._rows) and self._row_s[i] in ("up", "dep")]
+        rows, row_s = self._view(kind)
+        chosen = [rows[i] for i in sorted(set(ids)) if 0 <= i < len(rows) and row_s[i] in ("up", "dep")]
         if not chosen:
             return {"ok": False, "message": t("apply.nothing")}
         s = self._settings()
+        folder = packs_mod.folder(s.mods_path, kind).resolve()
+        if kind != MODS and any(r.mod is not None and r.mod.path.parent.resolve() != folder for r in chosen):
+            return {"ok": False, "message": t("apply.no_scan")}  # revisión de otra carpeta (otro perfil)
         if self._running(s.mods_path.parent):
             return {"ok": False, "reason": "minecraft", "message": t("apply.minecraft_open")}
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "message": t("apply.busy")}
-        self._run_async(lambda: self._apply(chosen, s))
+        self._run_async(lambda: self._apply(chosen, s, kind=kind))
         return {"ok": True, "total": len(chosen)}
 
     def _apply(self, chosen: list[Resolution], s: Settings, index: dict | None = None, after=None,
-               created: dict | None = None) -> list[Outcome]:
+               created: dict | None = None, kind: str = MODS) -> list[Outcome]:
         """`created`: se está llenando un perfil nuevo en otra carpeta (pasar a otra versión). Entonces
         la revisión del perfil activo sigue valiendo y la pantalla final no ofrece Deshacer (que
-        actuaría sobre el perfil activo, no sobre el nuevo)."""
-        index = index or {id(r): i for i, r in enumerate(self._rows)}
+        actuaría sobre el perfil activo, no sobre el nuevo). `kind`: en qué carpeta (mods,
+        resourcepacks o shaderpacks); la copia va siempre a `mods_backup`."""
+        index = index or {id(r): i for i, r in enumerate(self._view(kind)[0])}
         result: list[Outcome] = []
         total, done = len(chosen), 0
         self._applying = True
@@ -591,14 +676,17 @@ class Api:
                     payload["state"] = state
                 self._emit("apply_progress", payload | {"done": done})
 
+            folder = packs_mod.folder(s.mods_path, kind)
+            if kind != MODS and folder.parent.is_dir():
+                folder.mkdir(exist_ok=True)  # el primer shader o resource pack (nunca se crea la partida)
             backup_dir, outcomes = apply_updates(
-                chosen, s.mods_path,
+                chosen, folder, ext=".jar" if kind == MODS else ".zip",
                 modrinth_session=mr.session, curseforge_session=cf.session if cf else None,
                 on_state=on_state,
             )
             ok = [o for o in outcomes if o.ok]
             result = outcomes
-            if ok and created is None and s.backup_config and backup_dir.exists():
+            if ok and created is None and kind == MODS and s.backup_config and backup_dir.exists():
                 try:  # config y defaultconfigs de la partida, solo si han cambiado desde la última copia
                     configpack.backup_config(s.mods_path.parent, backup_dir, self._cache() / "config-state.json")
                 except (OSError, ValueError, zipfile.BadZipFile):
@@ -606,12 +694,14 @@ class Api:
             if after is not None:  # p. ej. fijar tras volver a una versión anterior (con el bloqueo puesto)
                 after(outcomes)
             pruned = prune_backups(s.mods_path, s.backups_to_keep) if ok else []
-            if created is None:
+            if created is None and kind == MODS:
                 self._plan = None  # la revisión ya no refleja la carpeta: hay que volver a revisar
                 self._results = []
                 self._forget_client_state()
+            elif created is None:
+                self._packs.pop(kind, None)  # solo la de ese tipo: la de mods sigue valiendo
             self._emit("apply_done", {
-                "no_undo": created is not None, "created": created,
+                "kind": kind, "no_undo": created is not None, "created": created,
                 "updated": sum(1 for o in ok if o.resolution.kind not in (INSTALL, REMOVE)),
                 "removed": sum(1 for o in ok if o.resolution.kind == REMOVE),
                 "installed": sum(1 for o in ok if o.resolution.kind == INSTALL and o.resolution.required_by),
@@ -621,7 +711,7 @@ class Api:
                 "pruned": len(pruned),
             })
         except Exception as exc:  # noqa: BLE001 - la ventana no debe quedarse colgada
-            self._emit("apply_done", {"updated": 0, "installed": 0, "failed": [], "backup": None, "pruned": 0,
+            self._emit("apply_done", {"kind": kind, "updated": 0, "installed": 0, "failed": [], "backup": None, "pruned": 0,
                                       "error": t("apply.err_unknown", error=friendly_error(exc))})
         finally:
             self._applying = False
@@ -646,15 +736,22 @@ class Api:
         page, hide_installed. Devuelve tarjetas sin duplicados entre fuentes."""
         s = self._settings()
         opts = opts or {}
-        args = dict(query=str(opts.get("query") or "").strip()[:100], category=opts.get("category") or None,
+        kind = opts.get("kind") if opts.get("kind") in packs_mod.KINDS else MODS
+        pack = kind != MODS
+        loader = packs_mod.LOADER.get(kind, s.loader)
+        if pack:
+            self._pack_view_ready(kind)  # para marcar "Ya instalado" (si no se puede, se busca igual)
+        installed = self._view(kind)[0] if pack else self._results
+        args = dict(query=str(opts.get("query") or "").strip()[:100],
+                    category=None if pack else (opts.get("category") or None),  # las categorías son de mods
                     sort=opts.get("sort") or "popular", page=max(0, int(opts.get("page") or 0)),
                     hide_installed=bool(opts.get("hide_installed")))
-        key = (str(s.mods_path), s.minecraft_version, s.loader, tuple(sorted(args.items())), len(self._results))
+        key = (str(s.mods_path), s.minecraft_version, loader, tuple(sorted(args.items())), len(installed))
         if key not in self._explore_cache:
             cf, mr = self._clients(s)
             try:
-                cards = explore_search_in(cf, mr, installed=self._results, game_version=s.minecraft_version,
-                                          loader=s.loader, **args)
+                cards = explore_search_in(cf, mr, installed=installed, game_version=s.minecraft_version,
+                                          loader=loader, **args)
             except ApiError as exc:
                 return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")}
             if len(self._explore_cache) > 60:
@@ -663,20 +760,22 @@ class Api:
         cards = self._explore_cache[key]
         return {"ok": True, "cards": cards, "page": args["page"], "more": len(cards) >= PAGE_SIZE // 2,
                 "env": {"minecraft_version": s.minecraft_version, "loader": LOADER_LABEL.get(s.loader, s.loader)},
-                "scanned": bool(self._results)}
+                "kind": kind, "scanned": pack or bool(self._results)}
 
     @_never_hang
-    def explore_detail(self, source: str, project_id: str) -> dict:
+    def explore_detail(self, source: str, project_id: str, kind: str = MODS) -> dict:
         """Descripción, capturas, enlaces y versión que se instalaría (con sus dependencias)."""
         s = self._settings()
         cf, mr = self._clients(s)
+        kind = kind if kind in packs_mod.KINDS else MODS
+        loader = packs_mod.LOADER.get(kind, s.loader)
         try:
-            info = explore_detail_of(cf, mr, source=source, project_id=str(project_id))
-            finder = DependencyFinder(cf, mr, loader=s.loader, game_version=s.minecraft_version, allow_beta=s.allow_beta)
+            info = explore_detail_of(cf, mr, source=source, project_id=str(project_id), loader=loader)
+            finder = DependencyFinder(cf, mr, loader=loader, game_version=s.minecraft_version, allow_beta=s.allow_beta)
             res = finder.find(Dep(source, str(project_id)))
         except ApiError as exc:
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")}
-        ids, _ = _installed_index(self._results)
+        ids, _ = _installed_index(self._view(kind)[0] if kind != MODS else self._results)
         install = None
         if res is not None:
             install = {"version": res.new_version, "beta": res.new_channel not in (None, "release"),
@@ -685,14 +784,22 @@ class Api:
         return {"ok": True, **info, "install": install}
 
     @_never_hang
-    def install_plan(self, items: list) -> dict:
-        """Prepara la instalación de la cesta: versión de cada mod y dependencias que faltan."""
-        if not self._results:
+    def install_plan(self, items: list, kind: str = MODS) -> dict:
+        """Prepara la instalación de la cesta: versión de cada mod y dependencias que faltan. Con
+        `kind` "resourcepacks" o "shaderpacks", la cesta es de ese tipo (sin dependencias, y no hace
+        falta haber revisado antes)."""
+        if kind not in packs_mod.KINDS:
+            return {"ok": False, "message": t("apply.nothing")}
+        pack = kind != MODS
+        if not pack and not self._results:
             return {"ok": False, "message": t("ex.need_scan")}
+        if pack and (why := self._pack_view_ready(kind)):  # hay que saber qué tienes: nunca dos del mismo pack
+            return {"ok": False, "message": why}
         s = self._settings()
         cf, mr = self._clients(s)
-        finder = DependencyFinder(cf, mr, loader=s.loader, game_version=s.minecraft_version, allow_beta=s.allow_beta)
-        ids, _ = _installed_index(self._results)
+        finder = DependencyFinder(cf, mr, loader=packs_mod.LOADER.get(kind, s.loader),
+                                  game_version=s.minecraft_version, allow_beta=s.allow_beta)
+        ids, _ = _installed_index(self._view(kind)[0] if pack else self._results)
         chosen: list[Resolution] = []
         manual, unavailable, already = [], [], []
         try:
@@ -708,17 +815,22 @@ class Api:
                     manual.append({"name": res.name, "url": res.project_url})
                 else:
                     chosen.append(res)
-            plan = plan_with_dependencies(self._results, chosen, finder)
+            plan = DepPlan(items=chosen) if pack else plan_with_dependencies(self._results, chosen, finder)
         except ApiError as exc:
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")}
         blocked = {id(r) for r in plan.blocked}
         self._install = [r for r in plan.items if id(r) not in blocked]
-        overlaps = self._overlaps([r for r in chosen if id(r) not in blocked])
+        self._install_kind = kind
+        overlaps = [] if pack else self._overlaps([r for r in chosen if id(r) not in blocked])
+        # Sin Iris u Oculus, un shader no hace nada: la interfaz lo avisa con un atajo para buscar Iris.
+        have = (packs_mod.shader_loader([r.mod for r in self._results if r.mod is not None]) if self._results
+                else self._pack_loader)  # sin volver a leer los mods fuera del bloqueo
+        no_loader = kind == SHADERPACKS and bool(self._install) and not have
         rows = [{"id": 100000 + i, "s": "dep" if r.kind == INSTALL else "up", "name": r.name, "icon": r.icon_url,
                  "from": r.current_version if r.kind != INSTALL else None, "to": r.new_version,
                  "beta": r.new_channel not in (None, "release"), "neededBy": list(r.required_by), "size": r.new_size}
                 for i, r in enumerate(self._install)]
-        return {"ok": True, "rows": rows, "size": sum(r.new_size for r in self._install), "overlaps": overlaps,
+        return {"ok": True, "rows": rows, "no_shader_loader": no_loader, "size": sum(r.new_size for r in self._install), "overlaps": overlaps,
                 "manual": manual, "unavailable": unavailable, "already": already,
                 "blocked": [{"name": r.name, "reason": r.note} for r in plan.blocked]}
 
@@ -780,7 +892,7 @@ class Api:
         res = self.install_plan(adds) if adds else {"ok": True, "rows": [], "size": 0, "overlaps": [], "manual": [],
                                                      "unavailable": [], "already": [], "blocked": []}
         if not adds:
-            self._install = []
+            self._install, self._install_kind = [], MODS
         if not res.get("ok"):
             return res
         files = set(sel.get("remove") or [])
@@ -806,9 +918,10 @@ class Api:
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "message": t("apply.busy")}
         chosen, self._install = self._install, []
+        kind = self._install_kind
         index = {id(r): 100000 + i for i, r in enumerate(chosen)}
         self._explore_cache.clear()  # "Ya instalado" cambia tras instalar
-        self._run_async(lambda: self._apply(chosen, s, index))
+        self._run_async(lambda: self._apply(chosen, s, index, kind=kind))
         return {"ok": True, "total": len(chosen)}
 
     # ------------------------------------------------------------------ lista de mods
@@ -992,11 +1105,10 @@ class Api:
 
     # ------------------------------------------------------------------ changelog
 
-    def changelog(self, row_id: int) -> dict:
+    def changelog(self, row_id: int, kind: str = MODS) -> dict:
         """Notas de todas las versiones entre la instalada y la nueva de una fila de Mis mods."""
-        try:
-            r = self._rows[int(row_id)]
-        except (IndexError, TypeError, ValueError):
+        r = self._row(row_id, kind)
+        if r is None:
             return {"ok": False, "message": t("cl.not_found")}
         key = (r.source, r.project_id, r.current_date, r.new_date)
         if key not in self._changelogs:
@@ -1005,7 +1117,8 @@ class Api:
             try:
                 data = changelog_for(
                     r, curseforge=self._cf_factory(api_key) if api_key and r.source == CF else None,
-                    modrinth=self._mr_factory(DEFAULT_USER_AGENT), game_version=s.minecraft_version, loader=s.loader)
+                    modrinth=self._mr_factory(DEFAULT_USER_AGENT), game_version=s.minecraft_version,
+                    loader=packs_mod.LOADER.get(kind, s.loader))
             except ApiError as exc:
                 return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("cl.err_network")}
             except Exception as exc:  # noqa: BLE001 - la ventana nunca debe quedarse esperando
@@ -1016,12 +1129,9 @@ class Api:
 
     # ------------------------------------------------------------------ fijar y versiones anteriores
 
-    def _pin_row(self, row_id) -> Resolution | None:
-        try:
-            r = self._rows[int(row_id)]
-        except (IndexError, TypeError, ValueError):
-            return None
-        return r if r.mod is not None and pin_key(r) else None
+    def _pin_row(self, row_id, kind: str = MODS) -> Resolution | None:
+        r = self._row(row_id, kind)
+        return r if r is not None and r.mod is not None and pin_key(r) else None
 
     def _save_pin(self, r: Resolution, *, on: bool, version: str | None = None, reason: str = "") -> dict:
         """Fija o suelta `r` en el perfil activo. Devuelve las entradas que había antes."""
@@ -1034,9 +1144,9 @@ class Api:
         save_settings(s, self._settings_file)
         return previous
 
-    def pin_set(self, row_id, pinned: bool, reason: str = "") -> dict:
+    def pin_set(self, row_id, pinned: bool, reason: str = "", kind: str = MODS) -> dict:
         """Fija ("No actualizar este") o suelta un mod del perfil activo, con un motivo opcional."""
-        r = self._pin_row(row_id)
+        r = self._pin_row(row_id, kind)
         if r is None:
             return {"ok": False, "message": t("cl.not_found")}
         reason = " ".join(str(reason or "").split())[:200] if pinned else ""
@@ -1044,14 +1154,15 @@ class Api:
         r.pinned, r.pin_reason = bool(pinned), reason
         return {"ok": True}
 
-    def _versions(self, r: Resolution, s: Settings) -> list[dict]:
+    def _versions(self, r: Resolution, s: Settings, kind: str = MODS) -> list[dict]:
         """Versiones publicadas para la versión de Minecraft y el cargador del perfil (más nuevas primero)."""
-        key = (r.source, r.project_id, s.minecraft_version, s.loader)
+        loader = packs_mod.LOADER.get(kind, s.loader)
+        key = (r.source, r.project_id, s.minecraft_version, loader)
         if key in self._version_lists:
             return self._version_lists[key]
         out = []
         if r.source == MR:
-            for v in self._mr_factory(DEFAULT_USER_AGENT).project_versions(r.project_id, s.loader, s.minecraft_version):
+            for v in self._mr_factory(DEFAULT_USER_AGENT).project_versions(r.project_id, loader, s.minecraft_version):
                 f = v.primary_file
                 out.append({"id": v.id, "version": v.version_number, "date": v.date_published, "channel": v.version_type,
                             "url": f.url if f else None, "file": f.filename if f else None, "sha1": f.sha1 if f else None,
@@ -1060,7 +1171,7 @@ class Api:
             api_key = self._get_key()[0] if s.use_curseforge else None
             if not api_key:
                 return []
-            for f in self._cf_factory(api_key).mod_files(int(r.project_id), s.minecraft_version, s.loader):
+            for f in self._cf_factory(api_key).mod_files(int(r.project_id), s.minecraft_version, loader):
                 # Sin hash no se puede verificar la descarga: se ofrece como descarga manual.
                 out.append({"id": f.id, "version": f.display_name, "date": f.date_published, "channel": f.version_type,
                             "url": f.download_url if f.sha1 else None, "file": f.file_name, "sha1": f.sha1,
@@ -1074,14 +1185,14 @@ class Api:
         return v["id"] == r.current_file_id or bool(v["sha1"] and r.mod is not None and v["sha1"] == r.mod.sha1)
 
     @_never_hang
-    def versions_for(self, row_id) -> dict:
+    def versions_for(self, row_id, kind: str = MODS) -> dict:
         """Lista para "Volver a una versión anterior" (en el panel de Ver cambios)."""
-        r = self._pin_row(row_id)
+        r = self._pin_row(row_id, kind)
         if r is None:
             return {"ok": False, "message": t("cl.not_found")}
         base = {"pinned": r.pinned, "reason": r.pin_reason, "current": r.current_version}
         try:
-            versions = self._versions(r, self._settings())
+            versions = self._versions(r, self._settings(), kind)
         except ApiError as exc:  # sin red se puede seguir fijando o soltando
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("cl.err_network"), **base}
         return {"ok": True, **base,
@@ -1089,16 +1200,16 @@ class Api:
                               "current": self._is_current(r, v), "manual": not v["url"]} for v in versions]}
 
     @_never_hang
-    def rollback(self, row_id, version_id: str) -> dict:
+    def rollback(self, row_id, version_id: str, kind: str = MODS) -> dict:
         """Instala esa versión exacta (con copia y Deshacer) y, si sale bien, la deja fijada."""
-        r = self._pin_row(row_id)
+        r = self._pin_row(row_id, kind)
         if r is None:
             return {"ok": False, "message": t("cl.not_found")}
         s = self._settings()
         if self._running(s.mods_path.parent):
             return {"ok": False, "reason": "minecraft", "message": t("apply.minecraft_open")}
         try:
-            v = next((x for x in self._versions(r, s) if x["id"] == str(version_id)), None)
+            v = next((x for x in self._versions(r, s, kind) if x["id"] == str(version_id)), None)
         except ApiError as exc:
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("cl.err_network")}
         if v is None or self._is_current(r, v) or not v["url"] or not v["file"]:
@@ -1122,7 +1233,7 @@ class Api:
                 data["pin"] = {"key": pin_key(r), "previous": previous}
                 write_changelog_json(o.backup_path.parent, data)
 
-        self._run_async(lambda: self._apply([res], s, {id(res): ROLLBACK_ROW}, after=pin_after))
+        self._run_async(lambda: self._apply([res], s, {id(res): ROLLBACK_ROW}, after=pin_after, kind=kind))
         return {"ok": True, "rows": [{"id": ROLLBACK_ROW, "s": "up", "name": r.name, "icon": r.icon_url,
                                       "from": r.current_version, "to": v["version"], "beta": v["channel"] != "release",
                                       "neededBy": []}]}
@@ -1658,6 +1769,7 @@ class Api:
             self._busy.release()
         self._plan = None
         self._results = []  # la carpeta ha cambiado: lo revisado ya no vale
+        self._packs = {}  # Deshacer puede ser de mods, resource packs o shaders
         return {"ok": not r.errors, "restored": r.restored, "removed": r.removed, "errors": r.errors,
                 "message": t("undo.done", count=r.restored, removed=r.removed) if r.restored
                 else t("undo.done_removed", count=r.removed)}
@@ -1738,8 +1850,9 @@ class Api:
         webbrowser.open(url)
         return True
 
-    def open_mods_folder(self) -> bool:
-        path = self._settings().mods_path
+    def open_mods_folder(self, kind: str = MODS) -> bool:
+        """Abre la carpeta de mods (o la de resource packs o shaders) en el Explorador."""
+        path = packs_mod.folder(self._settings().mods_path, kind if kind in packs_mod.KINDS else MODS)
         if not path.is_dir() or os.name != "nt":
             return False
         # explorer.exe <carpeta> abre una ventana nueva en esa carpeta y en primer plano

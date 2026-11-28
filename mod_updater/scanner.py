@@ -313,9 +313,11 @@ def scan_file(path: Path) -> dict:
 
 
 def scan_folder(
-    mods_dir: Path, cache_path: Path | None = None, progress=None, on_item=None, unreadable: list | None = None
+    mods_dir: Path, cache_path: Path | None = None, progress=None, on_item=None, unreadable: list | None = None,
+    accept=is_mod_file,
 ) -> list[ModFile]:
-    """Escanea todos los .jar de `mods_dir` (no recursivo).
+    """Escanea todos los .jar de `mods_dir` (no recursivo). `accept(nombre)` decide qué archivos
+    cuentan (los resource packs y shaders son `.zip`: ver `packs.is_pack_file`).
 
     `progress`, si se pasa, es un callable(path) que se invoca antes de
     procesar cada archivo que no esté en caché. `on_item`, si se pasa, es un
@@ -331,7 +333,7 @@ def scan_folder(
     new_cache: dict = {}
     result: list[ModFile] = []
 
-    jars = sorted(p for p in mods_dir.iterdir() if p.is_file() and is_mod_file(p.name))
+    jars = sorted(p for p in mods_dir.iterdir() if p.is_file() and accept(p.name))
     for i, path in enumerate(jars, 1):
         if on_item:
             on_item(i, len(jars), path)

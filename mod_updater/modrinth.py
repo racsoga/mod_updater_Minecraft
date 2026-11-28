@@ -8,6 +8,17 @@ from dataclasses import dataclass, field
 import requests
 
 from .net import ApiError, batches, parallel_map, request_with_retry
+from .packs import MR_LOADERS, MR_TYPE
+
+
+def loaders_for(loader: str) -> list[str]:
+    """"loaders" de Modrinth: el cargador de mods, o los de un tipo de pack ("resourcepack", "shader")."""
+    return MR_LOADERS.get(loader, [loader])
+
+
+def project_url(slug_or_id: str, loader: str | None = None) -> str:
+    """Página del proyecto: /mod/, /resourcepack/ o /shader/ según el tipo."""
+    return f"https://modrinth.com/{MR_TYPE.get(loader, 'mod')}/{slug_or_id}"
 
 BASE_URL = "https://api.modrinth.com"
 BATCH = 100
@@ -115,7 +126,7 @@ class ModrinthClient:
     ) -> dict[str, MrVersion]:
         """Última versión compatible (cualquier canal) por hash. {sha1: versión}."""
         out: dict[str, MrVersion] = {}
-        body = {"algorithm": "sha1", "loaders": [loader], "game_versions": [game_version]}
+        body = {"algorithm": "sha1", "loaders": loaders_for(loader), "game_versions": [game_version]}
         for data in parallel_map(lambda chunk: self._call("POST", "/v2/version_files/update",
                                                           json={**body, "hashes": chunk}) or {},
                                  batches(sha1s, BATCH)):
@@ -126,7 +137,7 @@ class ModrinthClient:
 
     def project_versions(self, project_id: str, loader: str, game_version: str) -> list[MrVersion]:
         """Todas las versiones compatibles de un proyecto, de más nueva a más vieja."""
-        params = {"loaders": json.dumps([loader]), "game_versions": json.dumps([game_version])}
+        params = {"loaders": json.dumps(loaders_for(loader)), "game_versions": json.dumps([game_version])}
         data = self._call("GET", f"/v2/project/{project_id}/version", params=params) or []
         versions = [MrVersion.from_api(v) for v in data]
         versions.sort(key=lambda v: v.date_published, reverse=True)
@@ -134,8 +145,9 @@ class ModrinthClient:
 
     def search(self, *, query: str, game_version: str, loader: str, index: str, offset: int, limit: int,
                categories: list[str] | None = None) -> list[dict]:
-        """Búsqueda de mods para una versión y cargador (facetas). Devuelve los "hits"."""
-        facets = [["project_type:mod"], [f"versions:{game_version}"], [f"categories:{loader}"]]
+        """Búsqueda de mods (o de un tipo de pack) para una versión y cargador (facetas). Devuelve los "hits"."""
+        facets = [[f"project_type:{MR_TYPE.get(loader, 'mod')}"], [f"versions:{game_version}"],
+                  [f"categories:{x}" for x in loaders_for(loader)]]
         if categories:
             facets.append([f"categories:{c}" for c in categories])  # OR entre ellas
         params = {"facets": json.dumps(facets), "index": index, "offset": offset, "limit": limit}

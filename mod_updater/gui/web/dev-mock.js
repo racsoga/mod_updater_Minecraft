@@ -60,6 +60,15 @@
     bs.round++;
   };
   if (params.has("bspending")) { bs = { suspects: ["Balm", "Accessories", "Curios API"], testing: ["Balm"], round: 2, max: 4, proven: false, done: false, result: [] }; }
+  // Resource packs y shaders de ejemplo (hito 9). ?norp: sin carpeta resourcepacks; ?noiris: sin Iris ni Oculus.
+  const pack = (id, name, s, from, to, src = "Modrinth") => ({ id, s, name, icon: null, from, to, beta: false, src, url: null,
+    sub: "", neededBy: [], checked: s === "up", cat: null, cats: [], lib: false, off: false, file: `${name}.zip`, cl: s === "up", vers: true });
+  const PACKS = {
+    shaderpacks: [pack(0, "BSL Shaders", "up", "10.1.3", "10.1.4", "CurseForge"), pack(1, "Complementary Shaders - Reimagined", "ok", "r5.10", null)],
+    resourcepacks: params.has("norp") ? null : [pack(0, "Fresh Animations", "up", "1.11.1", "1.11.2", "CurseForge"),
+      pack(1, "Motschen's Better Leaves", "ok", "9.4", null)],
+  };
+  let installKind = "mods";
   window.pywebview = { api: {
     get_state: state,
     profile_switch: async id => { profs.forEach(p => p.active = p.id === id); return { ok: true, state: await state() }; },
@@ -81,7 +90,16 @@
       use_curseforge: d.use_curseforge, allow_beta: d.allow_beta, backups_to_keep: d.backups_to_keep, language: d.language, setup_done: true });
       if (d.key) keySource = "keyring"; return { ok: true, state: await state() }; },
     forget_key: async () => { keySource = null; return state(); },
-    start_scan: async () => {
+    start_scan: async (kind = "mods") => {
+      if (kind !== "mods") {
+        const rowsK = PACKS[kind];
+        setTimeout(() => emit("progress", { phase: "read", label: "…", done: 1, total: 2 }), 50);
+        setTimeout(() => emit("progress", { phase: "mr", label: "Consultando Modrinth" }), 250);
+        setTimeout(() => emit("results", { kind, rows: JSON.parse(JSON.stringify(rowsK || [])), details: [], warnings: [], notices: [],
+          missing_folder: !rowsK, shader_loader: params.has("noiris") ? null : "Iris",
+          env: { mods_dir: settings.mods_dir.replace(/mods$/, kind), minecraft_version: settings.minecraft_version, loader: "NeoForge", curseforge: !!keySource } }), 500);
+        return true;
+      }
       let i = 0; const n = 125;
       const tick = () => {
         i += 5;
@@ -124,10 +142,10 @@
       for (const r of targets) r.off = !enabled;
       return { ok: true, rows: targets.map(r => ({ id: r.id, off: r.off })), also: [], failed: [] };
     },
-    apply: async ids => {
+    apply: async (ids, kind = "mods") => {
       if (bs && !bs.done) return { ok: false, reason: "bisect", message: "Hay una búsqueda por mitades en curso. Termínala o cancélala en Diagnóstico antes de cambiar mods." };
       if (params.has("mcopen")) return { ok: false, reason: "minecraft", message: "Minecraft está abierto con esta carpeta. Ciérralo y vuelve a pulsar el botón." };
-      const chosen = rows.filter(r => ids.includes(r.id));
+      const chosen = (kind === "mods" ? rows : PACKS[kind] || []).filter(r => ids.includes(r.id));
       let done = 0;
       const step = params.has("slow") ? 4000 : 250;
       chosen.forEach((r, i) => {
@@ -140,7 +158,7 @@
       setTimeout(() => {
         const failed = params.has("fail") ? chosen.filter(r => r.name === "Curios API").map(r => ({ name: r.name, message: "descarga fallida: HTTP 503 al descargar" })) : [];
         const okRows = chosen.filter(r => !failed.some(f => f.name === r.name));
-        emit("apply_done", { updated: okRows.filter(r => r.s === "up").length, installed: okRows.filter(r => r.s === "dep").length, failed,
+        emit("apply_done", { kind, updated: okRows.filter(r => r.s === "up").length, installed: okRows.filter(r => r.s === "dep").length, failed,
           backup: { path: "C:\\Users\\Ana\\AppData\\Roaming\\.minecraft\\mods_backup\\2026-11-20_1930", date: "2026-11-20T19:30:00", changes: okRows.length, undone: false, undoable: okRows.length > 0 }, pruned: 1 });
       }, step * chosen.length + 400);
       return { ok: true, total: chosen.length };
@@ -195,6 +213,16 @@
       ].map(([source, id, name, cat, downloads, installed]) => ({ source, id, name, cat, cats: [cat], downloads, installed,
         author: "Autor", summary: `Descripción corta de ${name}.`, updated: "2026-10-12T00:00:00Z", icon: null,
         url: "https://example.org", manual: false, also_on: [] }));
+      const packCards = {
+        shaderpacks: [["curseforge", "s1", "Complementary Shaders - Reimagined", 72000000], ["curseforge", "s2", "BSL Shaders", 51000000],
+          ["modrinth", "s3", "Ejemplo de shader suave", 900000]],
+        resourcepacks: [["curseforge", "r1", "Fresh Animations", 64000000], ["modrinth", "r2", "Ejemplo de texturas", 1200000]],
+      }[opts.kind];
+      // "Ya instalado": los mismos packs que hay en Mis mods (como en la app, que revisa la carpeta antes).
+      const have = new Set((PACKS[opts.kind] || []).map(r => r.name));
+      if (packCards) all.splice(0, all.length, ...packCards.map(([source, id, name, downloads]) => ({ source, id, name, cat: "otros", cats: [], installed: have.has(name),
+        downloads, author: "Autor", summary: `Descripción corta de ${name}.`, updated: "2026-10-12T00:00:00Z", icon: null,
+        url: "https://example.org", manual: false, also_on: [] })));
       const q = (opts.query || "").toLowerCase();
       const cards = all.filter(c => (!q || c.name.toLowerCase().includes(q)) && (!opts.category || c.cat === opts.category)
         && !(opts.hide_installed && c.installed));
@@ -204,10 +232,15 @@
     explore_detail: async () => ({ ok: true, html: "<p>Descripción larga de ejemplo.</p>", images: [],
       links: { page: "https://example.org" }, install: { version: "1.2.0", beta: false, manual: false, via: "CurseForge",
       deps: [{ name: "Balm", installed: true }] } }),
-    install_plan: async items => ({ ok: true, manual: [], unavailable: [], already: [], blocked: [],
-      rows: items.map((it, i) => ({ id: 100000 + i, s: "dep", name: it.name, icon: null, from: null, to: "1.2.0", beta: false, neededBy: [] })) }),
+    install_plan: async (items, kind = "mods") => {
+      installKind = kind;
+      const S = await strings(settings.language);
+      return { ok: true, manual: [], unavailable: [], already: [], blocked: [],
+        overlaps: [], no_shader_loader: kind === "shaderpacks" && params.has("noiris"),
+        rows: items.map((it, i) => ({ id: 100000 + i, s: "dep", name: it.name, icon: null, from: null, to: "1.2.0", beta: false, neededBy: [] })) };
+    },
     install_start: async () => {
-      setTimeout(() => emit("apply_done", { updated: 0, installed: 0, added: 1, failed: [], pruned: 0,
+      setTimeout(() => emit("apply_done", { kind: installKind, updated: 0, installed: 0, added: 1, failed: [], pruned: 0,
         backup: { path: "C:\\…\\mods_backup\\2026-11-21_1600", date: "2026-11-21T16:00:00", changes: 1, undone: false, undoable: true } }), 800);
       return { ok: true, total: 1 };
     },
@@ -298,9 +331,10 @@
       return { ok: true, rows: [], also: [], failed: [] };
     },
     // Versiones para fijar o volver atrás (?mcopen: Minecraft abierto).
-    versions_for: async id => {
+    versions_for: async (id, kind = "mods") => {
       await new Promise(r => setTimeout(r, 200));
-      const r = rows.find(x => x.id === id) || rows[0];
+      const src = kind === "mods" ? rows : PACKS[kind];
+      const r = src.find(x => x.id === id) || src[0];
       const cur = r.from || "1.0";
       return { ok: true, pinned: r.s === "pin", reason: r.s === "pin" ? r.sub : "", current: cur, versions: [
         { id: "v4", version: r.to || cur, date: "2026-11-10T10:00:00Z", channel: "release", current: !r.to, manual: false },
@@ -309,8 +343,8 @@
         { id: "v1", version: "anterior", date: "2026-07-15T10:00:00Z", channel: "release", current: false, manual: true },
       ].filter((v, i, all) => all.findIndex(x => x.version === v.version) === i) };
     },
-    pin_set: async (id, on, reason) => {
-      const r = rows.find(x => x.id === id);
+    pin_set: async (id, on, reason, kind = "mods") => {
+      const r = (kind === "mods" ? rows : PACKS[kind]).find(x => x.id === id);
       if (r) { r.s = on ? "pin" : (r.to ? "up" : "ok"); r.sub = on ? (reason || `Fijado en ${r.from}`) : ""; r.checked = !on && !!r.to; }
       return { ok: true };
     },
@@ -324,10 +358,11 @@
       return { ok: true, rows: [{ id: 300000, s: "up", name: r.name, from: r.from, to: vid, neededBy: [] }] };
     },
     // Changelog de ejemplo (?clfail: error de red). El HTML real llega ya limpio desde Python.
-    changelog: async id => {
+    changelog: async (id, kind = "mods") => {
       await new Promise(r => setTimeout(r, params.has("slow") ? 1500 : 300));
       if (params.has("clfail")) return { ok: false, message: t("cl.err_network") };
-      const r = rows.find(x => x.id === id) || rows[0];
+      const src = kind === "mods" ? rows : PACKS[kind];
+      const r = src.find(x => x.id === id) || src[0];
       return { ok: true, name: r.name, from: r.from, to: r.to, url: "https://example.org", more: 2, versions: [
         { version: r.to, date: "2026-11-10T10:00:00Z", channel: "release",
           html: '<h3>Nuevo</h3><ul><li>Soporte para la <a href="https://example.org" data-external rel="noopener">API nueva</a></li><li><mark class="cl-flag">Breaking</mark>: cambia el formato de configuración</li></ul>' },

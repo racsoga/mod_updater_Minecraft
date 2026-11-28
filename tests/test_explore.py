@@ -140,7 +140,7 @@ def test_install_plan_adds_dependencies_skips_installed_and_reports_manual(tmp_p
     assert res["already"] == ["Create"] and res["manual"][0]["name"] == "Raro"
 
     started = []
-    monkeypatch.setattr(a, "_apply", lambda chosen, s, index: started.append(([r.name for r in chosen], sorted(index.values()))))
+    monkeypatch.setattr(a, "_apply", lambda chosen, s, index, **kw: started.append(([r.name for r in chosen], sorted(index.values()))))
     assert a.install_start()["ok"] is True
     assert started == [(["JEI", "MezzConfig"], [100000, 100001])]
     assert a.install_start()["ok"] is False  # el plan ya se ha usado

@@ -202,5 +202,5 @@ def test_api_suggest_saves_answers_and_plans_removals(tmp_path, monkeypatch):
     plan = a.suggest_plan({"remove": ["JourneyMap.jar"], "add": []})
     assert plan["ok"] and [r["s"] for r in plan["rows"]] == ["rm"] and plan["removals"] == ["JourneyMap"]
     started = []
-    a._apply = lambda chosen, s, index: started.append([(r.name, r.kind) for r in chosen])
+    a._apply = lambda chosen, s, index, **kw: started.append([(r.name, r.kind) for r in chosen])
     assert a.install_start()["ok"] and started == [[("JourneyMap", "remove")]]
