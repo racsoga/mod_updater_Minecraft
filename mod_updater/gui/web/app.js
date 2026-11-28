@@ -296,6 +296,7 @@ function showResults(data) {
   $("#kinds").innerHTML = kindButtons(KIND);
   $("#btn-pick").hidden = KIND !== "mods";
   $("#q").placeholder = tk("ui.search");
+  $("#filters").setAttribute("aria-label", tk("ui.filter_label"));
   $("#q").previousElementSibling.previousElementSibling.textContent = tk("ui.search");  // etiqueta para lectores de pantalla
   checkDiagNew();
   checkBisectPending();
@@ -397,6 +398,8 @@ function render() {
     || (ds.toggle && `[data-toggle="${ds.toggle}"]`) || (ds.pick && `[data-pick="${ds.pick}"]`)
     || ("ok" in ds && "[data-ok]") || ("all" in ds && "[data-all]") || ("clear" in ds && "#q") || null;
 
+  $("#toolbar").hidden = !MODS.length;  // sin nada que filtrar ni buscar
+  $("#list").hidden = KIND !== "mods" && !MODS.length;  // packs vacíos: lo dicen el título y el botón de abajo
   if (filter === "off" && !MODS.some(m => m.off)) filter = "all";  // ya no queda ninguno desactivado
   if (filter === "pin" && !MODS.some(m => m.s === "pin")) filter = "all";
   $("#filters").innerHTML = FILTERS.map(f => {
@@ -508,13 +511,21 @@ function summary() {
   const ups = MODS.filter(m => m.s === "up"), deps = MODS.filter(m => m.s === "dep");
   const okN = MODS.filter(m => m.s === "ok").length, attN = MODS.filter(isAttention).length;
 
+  $("#btn-ex-kind").hidden = true;
   if (!MODS.length) {  // carpeta sin mods (o sin packs; o todavía sin carpeta de packs)
     const missing = CUR && CUR.missing_folder;
     $("#headline").textContent = tk(missing ? "ui.head_missing" : "ui.head_empty");
     $("#deck").textContent = tk(missing ? "ui.deck_missing" : "ui.deck_empty");
     $("#go").hidden = true;
-    $("#btn-recheck").hidden = false;
-    $("#summary").innerHTML = `<span class="count">${esc(tk(missing ? "ui.head_missing" : "ui.head_empty"))}</span>`;
+    if (KIND === "mods") {
+      $("#btn-recheck").hidden = false;
+      $("#summary").innerHTML = `<span class="count">${esc(tk("ui.head_empty"))}</span>`;
+    } else {  // packs: el título ya lo dice arriba; lo útil es ir a buscar alguno
+      $("#btn-recheck").hidden = true;
+      $("#summary").innerHTML = "";
+      $("#btn-ex-kind").textContent = tk("ex.title");
+      $("#btn-ex-kind").hidden = false;
+    }
     return;
   }
   let head;
@@ -613,7 +624,7 @@ function showDone(r) {
   $("#btn-undo").disabled = false;
   $("#undo-help").textContent = "";
   $("#done-failed").hidden = !r.failed.length;
-  $("#done-failed-title").textContent = t("ui.done_failed", { count: r.failed.length });
+  $("#done-failed-title").textContent = tk("ui.done_failed", { count: r.failed.length }, kind);
   $("#done-failed-list").innerHTML = r.failed.map(f => `<li><b>${esc(f.name)}</b>: ${esc(f.message)}</li>`).join("");
   if (!r.created) {  // la revisión de ese tipo ya no vale (salvo si se llenó otro perfil)
     VIEWS[kind] = null;
@@ -1757,6 +1768,7 @@ function wire() {
   $("#btn-rescan").addEventListener("click", startScan);
   $("#btn-retry").addEventListener("click", startScan);
   $("#btn-recheck").addEventListener("click", startScan);
+  $("#btn-ex-kind").addEventListener("click", () => { exSetKind(KIND, false); openTab("explore"); });
   $("#btn-cancel-settings").addEventListener("click", leaveSettings);
   $("#btn-save").addEventListener("click", () => saveSetup(true));
   $("#btn-nokey").addEventListener("click", () => saveSetup(false));
