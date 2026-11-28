@@ -214,12 +214,14 @@
         author: "Autor", summary: `Descripción corta de ${name}.`, updated: "2026-10-12T00:00:00Z", icon: null,
         url: "https://example.org", manual: false, also_on: [] }));
       const packCards = {
-        shaderpacks: [["curseforge", "s1", "Complementary Shaders - Reimagined", 72000000, true], ["curseforge", "s2", "BSL Shaders", 51000000, false],
-          ["modrinth", "s3", "Ejemplo de shader suave", 900000, false]],
-        resourcepacks: [["curseforge", "r1", "Fresh Animations", 64000000, false], ["modrinth", "r2", "Ejemplo de texturas", 1200000, false]],
+        shaderpacks: [["curseforge", "s1", "Complementary Shaders - Reimagined", 72000000], ["curseforge", "s2", "BSL Shaders", 51000000],
+          ["modrinth", "s3", "Ejemplo de shader suave", 900000]],
+        resourcepacks: [["curseforge", "r1", "Fresh Animations", 64000000], ["modrinth", "r2", "Ejemplo de texturas", 1200000]],
       }[opts.kind];
-      if (packCards) all.splice(0, all.length, ...packCards.map(([source, id, name, downloads, installed]) => ({ source, id, name, cat: "otros", cats: [],
-        downloads, installed, author: "Autor", summary: `Descripción corta de ${name}.`, updated: "2026-10-12T00:00:00Z", icon: null,
+      // "Ya instalado": los mismos packs que hay en Mis mods (como en la app, que revisa la carpeta antes).
+      const have = new Set((PACKS[opts.kind] || []).map(r => r.name));
+      if (packCards) all.splice(0, all.length, ...packCards.map(([source, id, name, downloads]) => ({ source, id, name, cat: "otros", cats: [], installed: have.has(name),
+        downloads, author: "Autor", summary: `Descripción corta de ${name}.`, updated: "2026-10-12T00:00:00Z", icon: null,
         url: "https://example.org", manual: false, also_on: [] })));
       const q = (opts.query || "").toLowerCase();
       const cards = all.filter(c => (!q || c.name.toLowerCase().includes(q)) && (!opts.category || c.cat === opts.category)
@@ -234,7 +236,7 @@
       installKind = kind;
       const S = await strings(settings.language);
       return { ok: true, manual: [], unavailable: [], already: [], blocked: [],
-        overlaps: kind === "shaderpacks" && params.has("noiris") ? [S["sh.no_loader"]] : [],
+        overlaps: [], no_shader_loader: kind === "shaderpacks" && params.has("noiris"),
         rows: items.map((it, i) => ({ id: 100000 + i, s: "dep", name: it.name, icon: null, from: null, to: "1.2.0", beta: false, neededBy: [] })) };
     },
     install_start: async () => {

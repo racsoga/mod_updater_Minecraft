@@ -264,13 +264,35 @@ def test_toggles_are_mods_only(app, game):
 
 def test_explore_by_type_and_shader_loader_warning(app, game):
     a, win = app
+    (game / "shaderpacks" / "BSL_v10.1.3.zip").unlink()  # sin shaders instalados
     res = a.explore_search({"kind": "shaderpacks", "category": "magia"})
     assert res["ok"] and [c["name"] for c in res["cards"]] == ["BSL Shaders"]
+    assert res["cards"][0]["installed"] is False
     assert PackMr.searches[-1]["loader"] == "shader" and PackMr.searches[-1]["categories"] is None
     assert res["cards"][0]["url"] == "https://modrinth.com/shader/bsl-shaders"
     plan = a.install_plan([{"source": MR, "id": "bsl", "name": "BSL Shaders"}], "shaderpacks")
     assert plan["ok"] and [r["name"] for r in plan["rows"]] == ["BSL Shaders"]
-    assert any("Iris" in w for w in plan["overlaps"])  # aviso: sin cargador de shaders no hacen nada
+    assert plan["no_shader_loader"] is True  # aviso (con atajo a Iris): sin cargador no se ven
+
+
+def test_installed_pack_shows_as_installed_without_reviewing_first(app, game):
+    a, win = app  # BSL 10.1.3 está en shaderpacks y no se ha abierto Mis mods → Shaders
+    res = a.explore_search({"kind": "shaderpacks"})
+    assert [(c["name"], c["installed"]) for c in res["cards"]] == [("BSL Shaders", True)]
+    assert not [e for e, _ in win.events if e in ("progress", "results")]  # revisión silenciosa
+    plan = a.install_plan([{"source": MR, "id": "bsl", "name": "BSL Shaders"}], "shaderpacks")
+    assert plan["rows"] == [] and plan["already"] == ["BSL Shaders"]
+    assert a.install_start()["ok"] is False  # nunca dos archivos del mismo pack
+    assert sorted(p.name for p in (game / "shaderpacks").iterdir()) == ["BSL_v10.1.3.zip", "BSL_v10.1.3.zip.txt"]
+
+
+def test_pack_check_for_explore_waits_for_other_work(app, game):
+    a, win = app
+    a._busy.acquire()  # hay una actualización en marcha
+    try:
+        assert a.install_plan([{"source": MR, "id": "bsl", "name": "BSL"}], "shaderpacks")["ok"] is False
+    finally:
+        a._busy.release()
 
 
 def test_install_a_shader_goes_to_shaderpacks(app, game):
@@ -278,7 +300,7 @@ def test_install_a_shader_goes_to_shaderpacks(app, game):
     (game / "shaderpacks" / "BSL_v10.1.3.zip").unlink()
     a._results = [Resolution(mod=_mod("iris"), status=AL_DIA, project_name="Iris")]
     plan = a.install_plan([{"source": MR, "id": "bsl", "name": "BSL Shaders"}], "shaderpacks")
-    assert plan["overlaps"] == []  # con Iris no hay aviso
+    assert plan["no_shader_loader"] is False  # con Iris no hay aviso
     assert a.install_start()["ok"] is True
     done = [p for e, p in win.events if e == "apply_done"][-1]
     assert done["kind"] == "shaderpacks" and done["added"] == 1

@@ -480,7 +480,25 @@ class Api:
                 return None
         return packs_mod.shader_loader(mods)
 
-    def _do_scan(self, kind: str = MODS) -> dict:
+    def _pack_view_ready(self, kind: str) -> str | None:
+        """Explorar necesita saber qué packs de ese tipo tienes: si no se han revisado, se revisa la
+        carpeta en silencio (sin la pantalla de progreso). None si está lista; si no, el motivo."""
+        if kind in self._packs:
+            return None
+        if not self._busy.acquire(blocking=False):
+            return t("apply.busy")
+        try:
+            self._do_scan(kind, quiet=True)
+        except ApiError as exc:
+            return t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")
+        except OSError as exc:
+            return t("scan.err_folder", error=exc)
+        finally:
+            net.retry_listener = None
+            self._busy.release()
+        return None
+
+    def _do_scan(self, kind: str = MODS, quiet: bool = False) -> dict:
         s = self._settings()
         i18n.set_language(s.language)
         notices: list[str] = []
@@ -489,7 +507,8 @@ class Api:
         loader = packs_mod.LOADER.get(kind, s.loader)
 
         def progress(phase: str, label: str, done: int = 0, total: int = 0) -> None:
-            self._emit("progress", {"phase": phase, "label": label, "done": done, "total": total})
+            if not quiet:
+                self._emit("progress", {"phase": phase, "label": label, "done": done, "total": total})
 
         def env(curseforge: bool) -> dict:
             return {"mods_dir": str(folder), "minecraft_version": s.minecraft_version,
@@ -706,6 +725,8 @@ class Api:
         kind = opts.get("kind") if opts.get("kind") in packs_mod.KINDS else MODS
         pack = kind != MODS
         loader = packs_mod.LOADER.get(kind, s.loader)
+        if pack:
+            self._pack_view_ready(kind)  # para marcar "Ya instalado" (si no se puede, se busca igual)
         installed = self._view(kind)[0] if pack else self._results
         args = dict(query=str(opts.get("query") or "").strip()[:100],
                     category=None if pack else (opts.get("category") or None),  # las categorías son de mods
@@ -758,6 +779,8 @@ class Api:
         pack = kind != MODS
         if not pack and not self._results:
             return {"ok": False, "message": t("ex.need_scan")}
+        if pack and (why := self._pack_view_ready(kind)):  # hay que saber qué tienes: nunca dos del mismo pack
+            return {"ok": False, "message": why}
         s = self._settings()
         cf, mr = self._clients(s)
         finder = DependencyFinder(cf, mr, loader=packs_mod.LOADER.get(kind, s.loader),
@@ -785,13 +808,13 @@ class Api:
         self._install = [r for r in plan.items if id(r) not in blocked]
         self._install_kind = kind
         overlaps = [] if pack else self._overlaps([r for r in chosen if id(r) not in blocked])
-        if kind == SHADERPACKS and self._install and not self._shader_loader(s):
-            overlaps.append(t("sh.no_loader"))  # sin Iris u Oculus, un shader no hace nada
+        # Sin Iris u Oculus, un shader no hace nada: la interfaz lo avisa con un atajo para buscar Iris.
+        no_loader = kind == SHADERPACKS and bool(self._install) and not self._shader_loader(s)
         rows = [{"id": 100000 + i, "s": "dep" if r.kind == INSTALL else "up", "name": r.name, "icon": r.icon_url,
                  "from": r.current_version if r.kind != INSTALL else None, "to": r.new_version,
                  "beta": r.new_channel not in (None, "release"), "neededBy": list(r.required_by), "size": r.new_size}
                 for i, r in enumerate(self._install)]
-        return {"ok": True, "rows": rows, "size": sum(r.new_size for r in self._install), "overlaps": overlaps,
+        return {"ok": True, "rows": rows, "no_shader_loader": no_loader, "size": sum(r.new_size for r in self._install), "overlaps": overlaps,
                 "manual": manual, "unavailable": unavailable, "already": already,
                 "blocked": [{"name": r.name, "reason": r.note} for r in plan.blocked]}
 

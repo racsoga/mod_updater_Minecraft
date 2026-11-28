@@ -1131,6 +1131,7 @@ function exSetKind(kind, search = true) {
 
 // Desde el aviso de los shaders: buscar Iris entre los mods.
 function findShaderLoader() {
+  closeExDrawer();  // desde la revisión de la cesta de shaders (la cesta se queda como estaba)
   exSetKind("mods", false);
   $("#ex-q").value = "Iris";
   EX.started = true;
@@ -1290,7 +1291,9 @@ function renderPlanReview(res, onStart) {
   const mine = installs.filter(r => !r.neededBy.length), deps = installs.filter(r => r.neededBy.length);
   const removals = res.rows.filter(r => r.s === "rm");
   const ver = r => [r.to, r.size ? fmtSize(r.size) : ""].filter(Boolean).join(" · ");
-  $("#ex-d-body").innerHTML = (res.overlaps || []).map(o => `<p class="ex-note warn">${esc(o)}</p>`).join("")
+  const noLoader = res.no_shader_loader
+    ? `<p class="ex-note warn">${esc(t("sh.no_loader"))} <button class="linkbtn" type="button" data-find-loader>${esc(t("sh.find_loader"))}</button></p>` : "";
+  $("#ex-d-body").innerHTML = noLoader + (res.overlaps || []).map(o => `<p class="ex-note warn">${esc(o)}</p>`).join("")
     + list(t("ex.will_install"), mine.map(r => li(r.name, ver(r))))
     + list(t("ex.will_add_deps"), deps.map(r => li(r.name, `${ver(r)} · ${t("ui.needed_by", { names: r.neededBy.join(", ") })}`)))
     + (installs.length && res.size ? `<p class="ex-total">${esc(t("ex.total_size", { size: fmtSize(res.size), count: installs.length }))}</p>` : "")
