@@ -43,6 +43,7 @@ Mod Updater revisa la carpeta `mods` de tu Minecraft, reconoce cada mod por su h
 - **¿Puedo pasar a otra versión de Minecraft?**: cuántos de tus mods existen ya para ella y, si te convence, un perfil nuevo para esa versión sin tocar el actual.
 - **Preparar el servidor**: compara tu perfil con el del servidor y copia solo lo que el servidor necesita (sin los mods de solo cliente).
 - **Compartir también la configuración**: exporta la lista con la carpeta `config` para que la otra persona tenga los mismos mods **y** los mismos ajustes. Las copias de seguridad guardan también la configuración.
+- **Resource packs y shaders**: *Mis mods* y *Explorar* tienen un selector de **Tipo** (Mods · Resource packs · Shaders). Se actualizan e instalan igual que los mods, con copia y Deshacer, y te avisa si los shaders no se van a ver porque falta Iris u Oculus.
 - **Ver los cambios antes de actualizar**: las notas de todas las versiones entre la tuya y la nueva, con avisos de posibles cambios que rompen partidas.
 
 <p align="center">
@@ -197,7 +198,7 @@ Son reglas automáticas a partir de los datos de CurseForge y Modrinth, no una o
 ## Privacidad
 
 - **Sin telemetría ni estadísticas.** La app no envía datos de uso a nadie.
-- Para identificar tus mods envía a CurseForge y Modrinth la **huella** (hash) de cada archivo `.jar`, no el archivo ni tus datos.
+- Para identificar tus mods, resource packs y shaders envía a CurseForge y Modrinth la **huella** (hash) de cada archivo `.jar` o `.zip`, no el archivo ni tus datos.
 - Solo se conecta a `api.curseforge.com`, `api.modrinth.com` y a sus servidores de descarga e imágenes (`forgecdn.net`, `modrinth.com`).
 - Además, una vez al día como mucho consulta en `api.github.com` si hay una versión nueva de Mod Updater (no envía nada tuyo). Se desactiva en *Ajustes → Avisar cuando haya una versión nueva de Mod Updater*.
 - Lo que guarda queda en tu PC: los ajustes en `%APPDATA%\mod_updater`, la key en el Administrador de credenciales y las copias en `.minecraft\mods_backup`.

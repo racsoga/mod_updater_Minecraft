@@ -172,7 +172,7 @@ def test_api_import_start_installs_exact_and_optional_removals(api, tmp_path, mo
                      new_version="21.1.47", new_file_name="w.jar", download_url="https://edge.forgecdn.net/w.jar")
     monkeypatch.setattr(api_mod.modlist_mod, "resolve_exact", lambda changes, installed, **k: ([way], []))
     started = []
-    api._apply = lambda chosen, s, index: started.append(sorted((r.name, r.kind) for r in chosen))
+    api._apply = lambda chosen, s, index, **kw: started.append(sorted((r.name, r.kind) for r in chosen))
     res = api.modlist_import_start(remove=True)
     assert res["ok"] and started == [[("Propio", REMOVE), ("Sodium", REMOVE), ("Waystones", INSTALL)]]
     assert {r["s"] for r in res["rows"]} == {"dep", "rm"}

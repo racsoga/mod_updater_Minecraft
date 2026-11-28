@@ -16,7 +16,7 @@ from .categories import Catalog
 from .i18n import t
 from .curseforge import CfFile, CurseForgeAuthError, CurseForgeClient, latest_file_ids
 from .net import ApiError
-from .modrinth import ModrinthClient, MrVersion
+from .modrinth import ModrinthClient, MrVersion, project_url as mr_project_url
 from .scanner import ModFile
 
 # Estados (los textos para el usuario están en report.py)
@@ -247,7 +247,7 @@ def resolve_with_modrinth(
             source=MR,
             project_id=cur.project_id,
             project_name=project.get("title"),
-            project_url=f"https://modrinth.com/mod/{project.get('slug') or cur.project_id}",
+            project_url=mr_project_url(project.get('slug') or cur.project_id, loader),
             slug=project.get("slug"),
             icon_url=project.get("icon_url"),
             categories=categories_mod.from_modrinth(project),

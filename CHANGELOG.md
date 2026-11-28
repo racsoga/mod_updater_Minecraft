@@ -30,6 +30,10 @@ La sección de cada versión es la que se publica como notas de la Release al cr
 
 - **Configuración de los mods en las copias y en las listas**: las copias de seguridad guardan también `config` y `defaultconfigs` (comprimidas, solo si han cambiado; se puede desactivar en Ajustes). *Exportar con configuración* crea un `.zip` con la lista y la configuración, sin rutas de tu PC, sin archivos de más de 5 MB y sin los que contienen tu carpeta o tu nombre de usuario (dice cuáles se quedan fuera). Al importar ese `.zip` se ve qué archivos tuyos se sobrescribirían y se guarda una copia de ellos antes. El `.zip` se abre sin fiarse de él: nada fuera de `config/` y `defaultconfigs/`.
 
+- **Resource packs y shaders**: selector de **Tipo** (Mods · Resource packs · Shaders) en *Mis mods* y en *Explorar*. Se gestionan las carpetas `resourcepacks` y `shaderpacks` de la partida: se identifican por su huella como los mods, se actualizan (con copia en `mods_backup` y Deshacer), se fijan, se vuelve a una versión anterior y se instalan desde Explorar, cada tipo con su propia cesta. Los `.zip.txt` de ajustes que deja Iris y las carpetas descomprimidas no se tocan.
+  - Si no tienes Iris ni Oculus, *Mis mods → Shaders* y la revisión antes de instalar un shader avisan de que no se verán, con un atajo para buscar Iris.
+  - La revisión de mods no cambia al revisar packs: *Diagnóstico*, *Análisis* y *Sugerencias* siguen viendo solo los mods.
+
 ### Cambiado
 - Las notas de cada Release enlazan la **política de firma de código** (*Code signing policy*, SignPath Foundation).
 

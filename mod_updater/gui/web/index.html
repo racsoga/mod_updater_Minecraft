@@ -155,13 +155,13 @@
   <!-- ============================================ Escaneo -->
   <section class="screen" id="screen-scan" hidden>
     <div class="lede">
-      <h2 data-i18n="ui.scan_title"></h2>
+      <h2 id="scan-title" data-i18n="ui.scan_title"></h2>
       <p data-i18n="ui.scan_deck"></p>
     </div>
     <p class="scan-label" id="scan-label" aria-live="polite"></p>
     <div class="progress" role="progressbar" data-i18n-aria-label="ui.scan_progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="scan-bar"><span></span></div>
     <ol class="steps" id="scan-steps">
-      <li data-step="read"><span class="mark" aria-hidden="true"></span><span data-i18n="ui.step_read"></span></li>
+      <li data-step="read"><span class="mark" aria-hidden="true"></span><span id="step-read" data-i18n="ui.step_read"></span></li>
       <li data-step="cf"><span class="mark" aria-hidden="true"></span><span class="step-cf"></span></li>
       <li data-step="mr"><span class="mark" aria-hidden="true"></span><span data-i18n="ui.step_mr"></span></li>
       <li data-step="deps"><span class="mark" aria-hidden="true"></span><span data-i18n="ui.step_deps"></span></li>
@@ -188,6 +188,7 @@
 
   <!-- ============================================ Resultados -->
   <section class="screen" id="screen-results" hidden>
+    <div class="segmented kinds" role="group" data-i18n-aria-label="kind.label" id="kinds"></div>
     <div class="lede" aria-live="polite">
       <h2 id="headline"></h2>
       <p id="deck"></p>
@@ -338,8 +339,9 @@
 
   <!-- ============================================ Explorar -->
   <section class="screen" id="screen-explore" hidden>
+    <div class="segmented kinds" role="group" data-i18n-aria-label="kind.label" id="ex-kinds"></div>
     <div class="lede">
-      <h2 data-i18n="ex.title"></h2>
+      <h2 id="ex-title" data-i18n="ex.title"></h2>
       <p id="ex-deck"></p>
     </div>
     <form class="ex-bar" id="ex-form" role="search" onsubmit="return false">
@@ -348,7 +350,7 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 1.5a5.5 5.5 0 0 1 4.38 8.82l3.15 3.15-1.06 1.06-3.15-3.15A5.5 5.5 0 1 1 7 1.5Zm0 1.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/></svg>
         <input id="ex-q" type="search" autocomplete="off" data-i18n-placeholder="ex.search_placeholder">
       </label>
-      <label class="ex-field"><span data-i18n="ex.category"></span><select class="select" id="ex-cat"></select></label>
+      <label class="ex-field" id="ex-cat-field"><span data-i18n="ex.category"></span><select class="select" id="ex-cat"></select></label>
       <label class="ex-field"><span data-i18n="ex.sort"></span>
         <select class="select" id="ex-sort">
           <option value="popular" data-i18n="ex.sort_popular"></option>

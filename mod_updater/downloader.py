@@ -151,7 +151,8 @@ def apply_one(
     new_name = res.new_file_name or ""
     if not res.download_url or not new_name:
         return Outcome(res, False, t("dl.no_url"))
-    if Path(new_name).name != new_name or not new_name.lower().endswith(".jar"):
+    # .jar (mods) o .zip (resource packs y shaders); nada de rutas.
+    if Path(new_name).name != new_name or not new_name.lower().endswith((".jar", ".zip")):
         return Outcome(res, False, t("dl.bad_name", name=new_name))
     if old is not None and not old.exists():
         return Outcome(res, False, t("dl.old_missing"))
@@ -384,13 +385,19 @@ def _mod_key(change: dict) -> tuple:
     return ("file", change.get("old_file") or change.get("new_file"))
 
 
+def _folder_of(data: dict | None, mods_dir: Path) -> Path:
+    """Carpeta de una copia: la de mods o la de resource packs o shaders (`cambios.json`)."""
+    return Path((data or {}).get("mods_dir") or mods_dir)
+
+
 def _mods_present(logs, mods_dir: Path) -> set[tuple]:
-    """Mods (por proyecto) de los que hay alguna versión en la carpeta de mods, según
-    cualquier copia: si un mod se actualizó dos veces, su versión actual sale en la última."""
+    """Mods (por proyecto) de los que hay alguna versión en su carpeta, según cualquier copia:
+    si un mod se actualizó dos veces, su versión actual sale en la última."""
     present: set[tuple] = set()
     for data in logs:
+        folder = _folder_of(data, mods_dir)
         for change in (data or {}).get("changes", []):
-            if any((mods_dir / n).exists() for n in (change.get("old_file"), change.get("new_file")) if n):
+            if any((folder / n).exists() for n in (change.get("old_file"), change.get("new_file")) if n):
                 present.add(_mod_key(change))
     return present
 

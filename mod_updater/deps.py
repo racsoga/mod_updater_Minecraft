@@ -26,7 +26,7 @@ from typing import Protocol
 
 from .curseforge import CfFile, CurseForgeClient, latest_file_ids
 from .i18n import t
-from .modrinth import ModrinthClient
+from .modrinth import ModrinthClient, project_url as mr_project_url
 from .resolver import (
     ACTUALIZABLE,
     CF,
@@ -464,7 +464,7 @@ class DependencyFinder:
             source=MR,
             project_id=project["id"],
             project_name=project.get("title"),
-            project_url=f"https://modrinth.com/mod/{project.get('slug') or project['id']}",
+            project_url=mr_project_url(project.get('slug') or project['id'], self.loader),
             slug=project.get("slug"),
             icon_url=project.get("icon_url"),
             new_version=v.version_number,
