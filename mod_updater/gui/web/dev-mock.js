@@ -177,7 +177,8 @@
         backup: { path: "C:\\…\\mods_backup\\2026-11-21_1700", date: "2026-11-21T17:00:00", changes: 3, undone: false, undoable: true } }), 800);
       return { ok: true, manual: [], rows: [{ id: 200000, s: "dep", name: "Waystones", from: null, to: "21.1.47", neededBy: [] },
         { id: 200001, s: "up", name: "Create", from: "6.0.6", to: "6.0.8", neededBy: [] }],
-        config_saved: withConfig ? "C:\Users\Ana\AppData\Roaming\.minecraft\mods_backup\config-antes-2026-11-28_150000" : null };
+        config_done: !!withConfig,
+        config_saved: withConfig ? "C:\\Users\\Ana\\AppData\\Roaming\\.minecraft\\mods_backup\\config-antes-2026-11-28_150000" : null };
     },
     compare_profiles: async () => ({ ok: true, a: "Principal", b: "Servidor con Ana", only_a: ["Mod de ejemplo"],
       only_b: ["Waystones"], different: ["Create"], same: 118 }),

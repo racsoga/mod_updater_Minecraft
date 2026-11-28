@@ -208,3 +208,96 @@ def test_api_import_zip_without_config_choice_keeps_local_config(tmp_path, monke
     a.modlist_import()
     a.modlist_import_start(False, False)
     assert (g / "config" / "jei.toml").read_text(encoding="utf-8") == "x = 5\n"
+
+
+# ---------------------------------------------------------------- revisión final
+
+def test_files_dated_before_1980_do_not_break_anything(tmp_path):
+    import os
+    g = game(tmp_path)
+    os.utime(g / "config" / "jei.toml", (0, 0))  # fecha 1970, habitual tras algunos launchers
+    b = tmp_path / "b"
+    b.mkdir()
+    assert backup_config(g, b, tmp_path / "e.json") is True
+    assert export_zip(tmp_path / "p.zip", LIST, g) == []
+
+
+def test_config_copy_is_made_again_if_the_backup_with_it_was_pruned(tmp_path):
+    g = game(tmp_path)
+    b1, b2 = tmp_path / "b1", tmp_path / "b2"
+    b1.mkdir()
+    b2.mkdir()
+    state = tmp_path / "e.json"
+    assert backup_config(g, b1, state) is True
+    (b1 / "config.zip").unlink()  # la poda de copias se llevó la única copia de la configuración
+    assert backup_config(g, b2, state) is True and (b2 / "config.zip").exists()
+
+
+def test_common_user_names_do_not_drop_config_files(tmp_path):
+    g = game(tmp_path)
+    (g / "config" / "velocidad.toml").write_text("maxSpeed = 3\nmanager = 1\n", encoding="utf-8")
+    (g / "config" / "ultimo.txt").write_text("usuario = max\n", encoding="utf-8")
+    excluded = export_zip(tmp_path / "p.zip", LIST, g, private=[r"C:\Users\max", "max"])
+    assert excluded == ["config/ultimo.txt"]  # solo donde aparece el nombre como palabra
+
+
+def test_read_zip_rejects_file_and_folder_with_the_same_name_and_reserved_names(tmp_path):
+    for n, entries in enumerate((["config/a", "config/a/b"], ["config/CON.toml"], ["config/x/aux"])):
+        bad = tmp_path / f"z{n}.zip"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("lista.modlist.json", json.dumps(LIST))
+            for e in entries:
+                z.writestr(e, "x")
+        with pytest.raises(ConfigPackError):
+            read_zip(bad)
+
+
+def test_failed_import_restores_what_it_had_written(tmp_path, monkeypatch):
+    import os
+    from mod_updater import configpack
+    src = game(tmp_path, "origen")
+    (src / "config" / "jei.toml").write_text("x = 99\n", encoding="utf-8")
+    (src / "config" / "nuevo.toml").write_text("n = 1\n", encoding="utf-8")
+    pack = tmp_path / "p.zip"
+    export_zip(pack, LIST, src)
+    dst = game(tmp_path, "destino")
+    real = os.replace
+    calls = []
+
+    def flaky(a, b):
+        calls.append(b)
+        if len(calls) == 2:  # falla al escribir el segundo archivo (nuevo.toml)
+            raise OSError(28, "No space left on device")
+        return real(a, b)
+
+    monkeypatch.setattr(configpack.os, "replace", flaky)
+    with pytest.raises(OSError):
+        import_config(pack, dst, tmp_path / "antes")
+    monkeypatch.setattr(configpack.os, "replace", real)
+    assert (dst / "config" / "jei.toml").read_text(encoding="utf-8") == "x = 1\n"
+    assert not (dst / "config" / "nuevo.toml").exists()
+
+
+def test_import_without_overwrites_returns_no_backup(tmp_path):
+    src = game(tmp_path, "origen")
+    pack = tmp_path / "p.zip"
+    export_zip(pack, LIST, src)
+    dst = tmp_path / "vacio"
+    dst.mkdir()
+    assert import_config(pack, dst, tmp_path / "antes") is None
+    assert (dst / "config" / "jei.toml").exists()
+
+
+def test_api_config_is_not_written_while_busy(tmp_path, monkeypatch):
+    a, g = make_api(tmp_path, monkeypatch)
+    out = tmp_path / "Principal.zip"
+    a._file_dialog = lambda *x, **k: str(out)
+    a.modlist_export("zip")
+    (g / "config" / "jei.toml").write_text("x = 5\n", encoding="utf-8")
+    a.modlist_import()
+    a._busy.acquire()  # otra operación en marcha
+    try:
+        res = a.modlist_import_start(False, True)
+    finally:
+        a._busy.release()
+    assert not res["ok"] and (g / "config" / "jei.toml").read_text(encoding="utf-8") == "x = 5\n"

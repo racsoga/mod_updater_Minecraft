@@ -996,7 +996,7 @@ async function importList() {
         <ul class="an-list">${res.remove.map(r => li(r.name, r.version || "")).join("")}</ul>` : "")
     + list(t("deps.kept_title"), (res.kept || []).map(k => li(k)))
     + (res.config && res.config.total ? `<h3 class="ex-h">${esc(t("ml.config_title", { count: res.config.total }))}</h3>
-        <label class="toggle"><input type="checkbox" id="ml-with-config" checked> <span>${esc(t("ml.config_toggle"))}</span></label>
+        <label class="toggle"><input type="checkbox" id="ml-with-config"${res.mismatch ? "" : " checked"}> <span>${esc(t("ml.config_toggle"))}</span></label>
         ${res.config.overwrite.length ? `<p class="an-hint">${esc(t("ml.config_overwrite", { count: res.config.overwrite.length }))}</p>
           <ul class="an-list">${res.config.overwrite.map(f => li(f)).join("")}</ul>` : `<p class="an-hint">${esc(t("ml.config_no_overwrite"))}</p>`}` : "")
     + `<p class="an-hint">${esc(t("ml.same", { count: res.same }))} ${esc(t("ex.safe"))}</p>`;
@@ -1011,7 +1011,7 @@ async function importList() {
     const go = await api().modlist_import_start(remove, withConfig);
     if (!go.ok) { $("#ex-d-body > .cl-error")?.remove(); $("#ex-d-body").insertAdjacentHTML("afterbegin", `<p class="cl-error">${esc(go.message)}</p>`); return; }
     closeExDrawer();
-    if (go.config_saved) mlHelp(t("ml.config_done", { path: shortPath(go.config_saved) }));
+    if (go.config_done) mlHelp(go.config_saved ? t("ml.config_done", { path: shortPath(go.config_saved) }) : t("ml.config_done_plain"));
     if (!go.rows.length) return;  // solo configuración: no hay mods que instalar
     if (go.manual.length) mlHelp(t("ml.manual", { names: joinList(go.manual.map(m => m.name)) }));
     startApplyRows(go.rows);

@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 import webbrowser
+import zipfile
 from datetime import datetime
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -210,7 +211,7 @@ class Api:
         self._version_lists: dict = {}      # versiones publicadas de cada mod (para volver atrás)
         self._migration: dict | None = None  # última comprobación de "pasar a otra versión"
         self._server_plan: tuple | None = None
-        self._import_zip: Path | None = None  # .zip importado (lista + configuración)  # (id del perfil servidor, plan) de la última comparación
+        self._import_zip: Path | None = None  # .zip importado (lista + configuración)
         self._diag_reports: list = []       # informes de la pestaña Diagnóstico (id = posición)
         self._diag_actions: dict = {}       # acciones propuestas por el diagnóstico (id -> diag.Action)
         self._diag_cards: dict = {}         # tarjetas del último diagnóstico de cada informe (para copiar)
@@ -600,7 +601,7 @@ class Api:
             if ok and created is None and s.backup_config and backup_dir.exists():
                 try:  # config y defaultconfigs de la partida, solo si han cambiado desde la última copia
                     configpack.backup_config(s.mods_path.parent, backup_dir, self._cache() / "config-state.json")
-                except OSError:
+                except (OSError, ValueError, zipfile.BadZipFile):
                     pass  # una copia de la configuración que falla no debe estropear la actualización
             if after is not None:  # p. ej. fijar tras volver a una versión anterior (con el bloqueo puesto)
                 after(outcomes)
@@ -908,7 +909,9 @@ class Api:
 
     @_never_hang
     def modlist_import_start(self, remove: bool = False, with_config: bool = False) -> dict:
-        """Instala las versiones exactas de la lista importada (y quita lo que sobra si se pide)."""
+        """Instala las versiones exactas de la lista importada (y quita lo que sobra si se pide). Con
+        `with_config`, antes escribe la configuración del .zip (con copia de lo que sobrescribe).
+        Todo con el bloqueo puesto: nada se escribe si hay otra operación en marcha."""
         if not self._import:
             return {"ok": False, "message": t("apply.nothing")}
         if self._bisect_active():
@@ -916,43 +919,51 @@ class Api:
         s = self._settings()
         if self._running(s.mods_path.parent):
             return {"ok": False, "reason": "minecraft", "message": t("apply.minecraft_open")}
-        cf, mr = self._clients(s)
-        try:
-            chosen, manual = modlist_mod.resolve_exact(self._import, self._results, curseforge=cf, modrinth=mr)
-        except ApiError as exc:
-            return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")}
-        pinned = [m for k in ("add", "update", "same") for m in self._import.get(k, []) if m.get("fijado") and m.get("fuente")]
-        if pinned:  # la lista trae mods fijados: también quedan fijados aquí
-            s.pins = {**{f"{m['fuente']}:{m['proyecto']}": {
-                "name": m.get("nombre") or "?", "version": m.get("version") or "", "reason": ""} for m in pinned},
-                **(s.pins or {})}  # una fijación que ya tenías (con su motivo) se respeta
-            save_settings(s, self._settings_file)
-        config_saved = None
-        if with_config and self._import_zip is not None:
-            # La configuración primero, con copia de lo que se sobrescribe (fuera de las copias de mods).
-            stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-            try:
-                config_saved = str(configpack.import_config(self._import_zip, s.mods_path.parent,
-                                                            backup_root(s.mods_path) / f"config-antes-{stamp}"))
-            except (OSError, configpack.ConfigPackError) as exc:
-                return {"ok": False, "message": t("ml.err_config", error=friendly_error(exc) if isinstance(exc, OSError) else str(exc))}
-        if remove:  # primero se quitan (así un jar con el mismo nombre que uno nuevo no choca)
-            chosen = [replace(r, kind=REMOVE) for r in self._import["remove"]] + chosen
-        if not chosen:
-            if config_saved:
-                self._import = None
-                return {"ok": True, "rows": [], "manual": manual, "config_saved": config_saved}
-            return {"ok": False, "message": t("apply.nothing"), "manual": manual}
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "message": t("apply.busy")}
-        self._import = None
-        index = {id(r): 200000 + i for i, r in enumerate(chosen)}
-        rows = [{"id": 200000 + i, "s": {INSTALL: "dep", REMOVE: "rm"}.get(r.kind, "up"), "name": r.name, "icon": r.icon_url,
-                 "from": r.current_version, "to": None if r.kind == REMOVE else r.new_version, "beta": False, "neededBy": []}
-                for i, r in enumerate(chosen)]
-        self._explore_cache.clear()
-        self._run_async(lambda: self._apply(chosen, s, index))
-        return {"ok": True, "rows": rows, "manual": manual, "config_saved": config_saved}
+        started = False
+        try:
+            cf, mr = self._clients(s)
+            try:
+                chosen, manual = modlist_mod.resolve_exact(self._import, self._results, curseforge=cf, modrinth=mr)
+            except ApiError as exc:
+                return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("ex.err_network")}
+            pinned = [m for k in ("add", "update", "same") for m in self._import.get(k, []) if m.get("fijado") and m.get("fuente")]
+            if pinned:  # la lista trae mods fijados: también quedan fijados aquí
+                s.pins = {**{f"{m['fuente']}:{m['proyecto']}": {
+                    "name": m.get("nombre") or "?", "version": m.get("version") or "", "reason": ""} for m in pinned},
+                    **(s.pins or {})}  # una fijación que ya tenías (con su motivo) se respeta
+                save_settings(s, self._settings_file)
+            config_done, config_saved = False, None
+            if with_config and self._import_zip is not None:
+                # La configuración primero, con copia de lo que se sobrescribe (fuera de las copias de mods).
+                stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+                try:
+                    saved = configpack.import_config(self._import_zip, s.mods_path.parent,
+                                                     backup_root(s.mods_path) / f"config-antes-{stamp}")
+                except (OSError, configpack.ConfigPackError) as exc:
+                    detail = friendly_error(exc) if isinstance(exc, OSError) else str(exc)
+                    return {"ok": False, "message": t("ml.err_config", error=detail)}
+                config_done, config_saved = True, (str(saved) if saved else None)
+            if remove:  # primero se quitan (así un jar con el mismo nombre que uno nuevo no choca)
+                chosen = [replace(r, kind=REMOVE) for r in self._import["remove"]] + chosen
+            if not chosen:
+                if config_done:
+                    self._import = None
+                    return {"ok": True, "rows": [], "manual": manual, "config_done": True, "config_saved": config_saved}
+                return {"ok": False, "message": t("apply.nothing"), "manual": manual}
+            self._import = None
+            index = {id(r): 200000 + i for i, r in enumerate(chosen)}
+            rows = [{"id": 200000 + i, "s": {INSTALL: "dep", REMOVE: "rm"}.get(r.kind, "up"), "name": r.name, "icon": r.icon_url,
+                     "from": r.current_version, "to": None if r.kind == REMOVE else r.new_version, "beta": False, "neededBy": []}
+                    for i, r in enumerate(chosen)]
+            self._explore_cache.clear()
+            self._run_async(lambda: self._apply(chosen, s, index))  # _apply suelta el bloqueo al acabar
+            started = True
+            return {"ok": True, "rows": rows, "manual": manual, "config_done": config_done, "config_saved": config_saved}
+        finally:
+            if not started:
+                self._busy.release()
 
     @_never_hang
     def compare_profiles(self, other_id: str) -> dict:

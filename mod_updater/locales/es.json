@@ -42,6 +42,7 @@
   "ml.config_overwrite_other": "Se sobrescriben {count} archivos tuyos:",
   "ml.config_no_overwrite": "No sobrescribe ningún archivo tuyo: solo añade los que faltan.",
   "ml.config_done": "Configuración importada. Lo que se ha sobrescrito está en {path}.",
+  "ml.config_done_plain": "Configuración importada (no sobrescribía ningún archivo tuyo).",
   "ml.err_config": "No se pudo importar la configuración: {error}",
   "sv.title": "Servidor",
   "sv.help": "Marca como servidor el perfil de la carpeta mods de tu servidor. Desde tu perfil de cliente puedes compararlos y copiar al servidor solo lo que hace falta.",
