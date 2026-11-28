@@ -100,6 +100,7 @@ class Resolution:
     required_by: list[str] = field(default_factory=list)
     categories: list[str] = field(default_factory=list)  # propias (categories.py), la principal primero
     project_updated: str | None = None  # fecha de la última versión publicada del proyecto (ISO)
+    latest_game_version: str | None = None  # versión de Minecraft más nueva para la que hay algo publicado
     version_updated: str | None = None  # la de la última versión para esta versión de Minecraft y cargador
     side: str | None = None  # "client" / "server" / "both" / None (desconocido)
 
@@ -214,6 +215,15 @@ def guess_version(current_file: str, current_version: str | None, new_file: str)
 
 # --------------------------------------------------------------------------- Modrinth
 
+_MC_RELEASE = re.compile(r"^\d+(?:\.\d+)+$")
+
+
+def newest_mc(versions) -> str | None:
+    """La versión de Minecraft más nueva de una lista (sin snapshots ni nombres de cargador)."""
+    found = [v for v in versions or [] if isinstance(v, str) and _MC_RELEASE.match(v)]
+    return max(found, key=lambda v: tuple(int(x) for x in v.split(".")), default=None)
+
+
 def loader_label(loader: str) -> str:
     """Para los textos: el "cargador" interno de los packs se muestra como su tipo."""
     key = {"shader": "kind.shaderpacks", "resourcepack": "kind.resourcepacks"}.get(loader)
@@ -258,6 +268,7 @@ def resolve_with_modrinth(
             icon_url=project.get("icon_url"),
             categories=categories_mod.from_modrinth(project),
             project_updated=project.get("updated"),
+            latest_game_version=newest_mc(project.get("game_versions")),
             side=mr_side(project) or mod.side,
             current_version=cur.version_number or mod.version,
             current_channel=cur.version_type,
@@ -360,6 +371,7 @@ def resolve_with_curseforge(
             icon_url=(info.get("logo") or {}).get("thumbnailUrl"),
             categories=categories_mod.from_curseforge(info, catalog),
             project_updated=info.get("dateReleased"),
+            latest_game_version=newest_mc([i.get("gameVersion") for i in info.get("latestFilesIndexes") or []]),
             side=mod.side,
             current_version=mod.version or cur.display_name,
             current_channel=cur.version_type,

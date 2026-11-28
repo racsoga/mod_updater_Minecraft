@@ -15,6 +15,8 @@ u otro mod del mismo grupo de `solapamientos.json`, que es opcional y va sin mar
 
 from __future__ import annotations
 
+import re
+
 from .curseforge import latest_file_ids
 from .knowledge import load_knowledge
 from .resolver import ACTUALIZABLE, CF, INSTALL, MR, Resolution, cf_deps, choose_for_install, mr_deps
@@ -51,6 +53,16 @@ def _from_mr(v, name, known_ids, icon=None) -> Resolution | None:
                       new_version=v.version_number, new_channel=v.version_type, new_file_name=f.filename,
                       download_url=f.url, new_sha1=f.sha1, new_sha512=f.sha512, new_size=f.size,
                       new_deps=mr_deps(v), known_ids=set(known_ids) | {(MR, v.project_id)})
+
+
+_TAG = re.compile(r"\s*\[[^\]]*\]")
+
+
+def clean_name(name: str) -> str:
+    """Sin las etiquetas entre corchetes que ponen algunos autores ("Create [Fabric | Forge]" → "Create").
+    Si el nombre es solo una etiqueta, se deja como está."""
+    cleaned = " ".join(_TAG.sub(" ", name or "").split())
+    return cleaned or name
 
 
 def check(results: list[Resolution], *, target: str, loader: str, curseforge, modrinth,
@@ -108,9 +120,9 @@ def check(results: list[Resolution], *, target: str, loader: str, curseforge, mo
         elif mr_v is not None:
             cand = _from_mr(mr_v, r.name, r.known_ids, r.icon_url)
         if cand is not None:
-            item = {"name": r.name, "key": _key(r), "beta": cand.new_channel not in (None, "release")}
+            item = {"name": clean_name(r.name), "key": _key(r), "beta": cand.new_channel not in (None, "release")}
             if cand.status != ACTUALIZABLE:  # el autor no deja descargarlo desde otras apps
-                missing.append({**item, "date": r.project_updated, "why": t("mg.why_manual")})
+                missing.append({**item, "date": r.project_updated, "for": r.latest_game_version, "why": t("mg.why_manual")})
                 continue
             if not primary:
                 item["via"] = SOURCE_LABEL[cand.source]
@@ -129,11 +141,11 @@ def check(results: list[Resolution], *, target: str, loader: str, curseforge, mo
         if alt is not None:
             okey = f"{alt.source}:{alt.project_id}"
             optional[okey] = [alt]
-            alternative.append({"name": r.name, "key": _key(r), "via": None, "instead": alt.name, "optional": okey})
+            alternative.append({"name": clean_name(r.name), "key": _key(r), "via": None, "instead": clean_name(alt.name), "optional": okey})
         else:
-            missing.append({"name": r.name, "key": _key(r), "date": r.project_updated, "why": ""})
+            missing.append({"name": clean_name(r.name), "key": _key(r), "date": r.project_updated, "for": r.latest_game_version, "why": ""})
     for r in unknown:
-        missing.append({"name": r.name, "key": None, "date": None, "why": t("mg.why_unknown")})
+        missing.append({"name": clean_name(r.name), "key": None, "date": None, "why": t("mg.why_unknown")})
 
     # Dependencias de las versiones nuevas, para la versión de destino.
     plan = plan_with_dependencies([], candidates, finder)

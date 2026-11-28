@@ -30,6 +30,7 @@
   "dg.anon_user": "<user>",
   "dg.anon_player": "<player>",
   "dg.anon_hidden": "<hidden>",
+  "mg.last_version_for": "latest version released: {date} (for {version})",
   "resourcepacks.done_failed_one": "1 change couldn't be applied. That resource pack is unchanged:",
   "resourcepacks.done_failed_other": "{count} changes couldn't be applied. Those resource packs are unchanged:",
   "shaderpacks.done_failed_one": "1 change couldn't be applied. That shader is unchanged:",

@@ -1588,7 +1588,9 @@ async function migrateCheck() {
   const col = (title, items, empty) => `<div class="mg-col"><h4>${esc(title)}</h4>${items.length
     ? `<ul class="an-list">${items.join("")}</ul>` : `<p class="an-hint">${esc(empty)}</p>`}</div>`;
   const beta = m => (m.beta ? t("mg.beta_only") : "");
-  const missingNote = m => [m.why, m.date ? t("mg.last_version", { date: fmtMonth(m.date) }) : ""].filter(Boolean).join(" · ");
+  const lastRelease = m => (!m.date ? ""  // y para qué versión es: si no, parece que el mod está al día
+    : m.for ? t("mg.last_version_for", { date: fmtMonth(m.date), version: m.for }) : t("mg.last_version", { date: fmtMonth(m.date) }));
+  const missingNote = m => [m.why, lastRelease(m)].filter(Boolean).join(" · ");
   // Otro mod que hace lo mismo: opcional, sin marcar. El mismo mod en la otra web: entra solo.
   const altItem = m => m.instead
     ? `<li><label class="toggle"><input type="checkbox" data-mg-opt="${esc(m.optional)}"><span class="an-name">${esc(m.name)}<span class="an-note">${esc(t("mg.instead", { name: m.instead }))}</span></span></label></li>`

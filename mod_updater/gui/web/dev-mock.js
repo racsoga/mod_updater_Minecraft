@@ -264,7 +264,7 @@
       return { ok: true, target, loader: "NeoForge", current: "1.21.1", total: 5, ready_count: 3, install_mods: 4, install_libs: 1,
         no_curseforge: false, delta: null, last_date: null,
         ready: [{ name: "Create" }, { name: "Just Enough Items (JEI)" }, { name: "Sodium", beta: true }],
-        missing: [{ name: "Mod de ejemplo", date: "2025-03-10T00:00:00Z", why: "" }],
+        missing: [{ name: "Mod de ejemplo", date: "2025-03-10T00:00:00Z", for: "1.21.11", why: "" }],
         alternative: [{ name: "Accessories", via: "Modrinth", instead: null }, { name: "JourneyMap", via: null, instead: "Xaero's Minimap", optional: "curseforge:263420" }],
         wont_have: ["JourneyMap", "Mod de ejemplo"] };
     },
