@@ -1,0 +1,145 @@
+"""Hito 10 (v4): recomendación de memoria (sin red; la RAM del PC se simula)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from mod_updater import ram
+from mod_updater.gui.api import Api
+
+
+# --------------------------------------------------------------------------- regla
+
+@pytest.mark.parametrize("mods, tier, rec", [(0, "vanilla", 4), (1, "light", 6), (99, "light", 6),
+                                             (100, "heavy", 8), (250, "heavy", 8)])
+def test_tiers_by_active_mods_on_a_16gb_pc(mods, tier, rec):
+    a = ram.advise(mods, 16)
+    assert (a.tier, a.recommended_gb, a.low_ram) == (tier, rec, False)
+    assert a.tier_range == {"vanilla": (2, 4), "light": (4, 6), "heavy": (6, 10)}[tier]
+
+
+@pytest.mark.parametrize("total, cap", [(4, 1.5), (3, 1.5), (6, 4), (8, 4), (12, 8), (16, 12), (32, 12), (64, 12)])
+def test_cap_by_total_ram(total, cap):
+    assert ram.cap_for(total) == cap  # [CF]: 4 GB → 1,5; 8 GB → 3–4; más: dejar 4 GB; nunca >75 % ni >12
+
+
+def test_low_ram_pc_gets_less_and_a_warning():
+    a = ram.advise(150, 8)  # modpack grande en un PC de 8 GB
+    assert a.recommended_gb == 4 and a.low_ram is True and a.arg == "-Xmx4G"
+    b = ram.advise(30, 4)
+    assert b.recommended_gb == 1.5 and b.arg == "-Xmx1536M" and b.low_ram is True
+
+
+def test_profile_without_mods():
+    a = ram.advise(0, 16)
+    assert a.tier == "vanilla" and a.recommended_gb == 4 and not a.warnings
+
+
+def test_unknown_total_ram_still_recommends_by_mods():
+    a = ram.advise(120, None)
+    assert a.recommended_gb == 8 and a.cap_gb is None and a.low_ram is False
+
+
+def test_warnings_about_the_current_allocation():
+    assert ram.advise(90, 32, current_gb=16).warnings == ["too_much"]  # más no siempre es mejor
+    assert ram.advise(90, 8, current_gb=6).warnings == ["over_cap"]  # deja poco a Windows
+    assert ram.advise(90, 16, current_gb=2).warnings == ["too_little"]
+    assert ram.advise(90, 16, current_gb=6).warnings == []
+
+
+def test_parse_xmx():
+    assert ram.parse_xmx("-XX:+UseG1GC -Xmx2G -Xmn128M") == 2
+    assert ram.parse_xmx("-Xmx4096M") == 4
+    assert ram.parse_xmx("-Xmx2G -Xmx6g") == 6  # el último manda
+    assert ram.parse_xmx("-Xms1G") is None and ram.parse_xmx(None) is None
+
+
+def test_active_mods_ignores_disabled_and_other_files(tmp_path):
+    for n in ("a.jar", "b.JAR", "c.jar.disabled", "d.zip", "notas.txt"):
+        (tmp_path / n).write_bytes(b"x")
+    (tmp_path / "carpeta.jar").mkdir()
+    assert ram.active_mods(tmp_path) == 2
+    assert ram.active_mods(tmp_path / "no-existe") == 0
+
+
+# --------------------------------------------------------------------------- launcher oficial (solo lectura)
+
+def _launcher(tmp_path, profiles):
+    d = tmp_path / ".minecraft"
+    d.mkdir(exist_ok=True)
+    (d / "launcher_profiles.json").write_text(json.dumps({"profiles": profiles}), encoding="utf-8")
+    return d
+
+
+def test_launcher_profile_for_the_game_folder(tmp_path):
+    other = tmp_path / "instancias" / "neo"
+    d = _launcher(tmp_path, {
+        "a": {"name": "Vanilla", "lastUsed": "2026-11-01T10:00:00Z", "javaArgs": "-Xmx2G"},
+        "b": {"name": "NeoForge", "gameDir": str(other), "lastUsed": "2026-11-20T10:00:00Z", "javaArgs": "-Xmx10G -XX:+UseG1GC"},
+        "c": {"name": "NeoForge viejo", "gameDir": str(other), "lastUsed": "2026-10-01T10:00:00Z", "javaArgs": "-Xmx3G"},
+    })
+    before = (d / "launcher_profiles.json").read_bytes()
+    assert ram.launcher_profile(d, other) == {"name": "NeoForge", "xmx": 10}  # el usado más recientemente
+    assert ram.launcher_profile(d, d) == {"name": "Vanilla", "xmx": 2}  # sin gameDir: la carpeta del launcher
+    assert ram.launcher_profile(d, tmp_path / "otra") is None
+    assert (d / "launcher_profiles.json").read_bytes() == before  # nunca se modifica
+
+
+def test_launcher_profile_without_java_args_or_file(tmp_path):
+    d = _launcher(tmp_path, {"a": {"name": "Última versión"}})
+    assert ram.launcher_profile(d, d) == {"name": "Última versión", "xmx": None}
+    assert ram.launcher_profile(tmp_path / "no-hay", d) is None
+    (d / "launcher_profiles.json").write_text("{roto", encoding="utf-8")
+    assert ram.launcher_profile(d, d) is None
+
+
+# --------------------------------------------------------------------------- API
+
+@pytest.fixture
+def app(tmp_path):
+    game = tmp_path / ".minecraft"
+    mods = game / "mods"
+    mods.mkdir(parents=True)
+    for i in range(120):
+        (mods / f"m{i}.jar").write_bytes(b"x")
+    (mods / "off.jar.disabled").write_bytes(b"x")
+    a = Api(tmp_path / "s.json", get_key=lambda: (None, None), run_async=lambda fn: fn(), running=lambda d: [],
+            cache_dir=tmp_path / "cache", ram_total=lambda: 16)
+    a.save_setup({"mods_dir": str(mods), "loader": "neoforge", "minecraft_version": "1.21.1"})
+    a._launcher_dir = game
+    return a, game
+
+
+def test_api_ram_info(app):
+    a, game = app
+    (game / "launcher_profiles.json").write_text(json.dumps({"profiles": {"x": {"name": "NeoForge 1.21.1", "javaArgs": "-Xmx2G"}}}))
+    r = a.ram_info()
+    assert r["ok"] and r["mods"] == 120 and r["total_gb"] == 16
+    assert (r["tier"], r["range"], r["recommended_gb"], r["arg"]) == ("heavy", [6, 10], 8, "-Xmx8G")
+    assert r["current_gb"] == 2 and r["profile"] == "NeoForge 1.21.1" and r["warnings"] == ["too_little"]
+    assert {s["name"] for s in r["sources"]} == {"CurseForge", "Enigmatica", "ModdedMC Wiki"}
+
+
+def test_api_ram_info_without_launcher_or_ram(app, tmp_path):
+    a, game = app
+    a._ram_total = lambda: None
+    r = a.ram_info()
+    assert r["ok"] and r["total_gb"] is None and r["current_gb"] is None and r["profile"] is None
+    assert r["recommended_gb"] == 8
+
+
+def test_oom_card_links_to_the_memory_panel():
+    from mod_updater import diagnose as diag
+    findings = diag.analyze("java.lang.OutOfMemoryError: Java heap space\n")
+    cards = diag.plan_cards(findings, [], lookup=lambda m: None, knowledge={"solapamientos": []})
+    oom = next(c for c in cards if c.kind == "oom")
+    assert [a.type for a in oom.actions] == ["ram"]
+
+
+def test_diag_ram_action_opens_the_panel(app):
+    a, game = app
+    from mod_updater import diagnose as diag
+    act = diag.Action("ram", "x")
+    a._diag_actions = {"7": act}
+    assert a.diag_do("7") == {"ok": True, "open_ram": True}

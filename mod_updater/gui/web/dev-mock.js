@@ -69,6 +69,9 @@
       pack(1, "Motschen's Better Leaves", "ok", "9.4", null)],
   };
   let installKind = "mods";
+  const RAM_SOURCES = [{ name: "CurseForge", url: "https://blog.curseforge.com/how-to-allocate-more-ram-to-minecraft/" },
+    { name: "Enigmatica", url: "https://github.com/EnigmaticaModpacks/Docs-Main/blob/master/help-desk/guides/allocating-memory.md" },
+    { name: "ModdedMC Wiki", url: "https://moddedmc.net/wiki/outofmemoryerror-heap-space" }];
   window.pywebview = { api: {
     get_state: state,
     profile_switch: async id => { profs.forEach(p => p.active = p.id === id); return { ok: true, state: await state() }; },
@@ -298,6 +301,10 @@
       const S = await strings(settings.language);
       const fill = (key, p = {}) => S[key].replace(/\{(\w+)\}/g, (m, k) => p[k] ?? m);
       const one = (key, p) => fill(`${key}_${p.count === 1 ? "one" : "other"}`, p);
+      if (params.has("oom")) return { ok: true, head: fill("dg.t_oom"), deck: fill("dg.d_game"), scanned: true, cards: [{
+        kind: "oom", kicker: fill("dg.k_oom"), title: fill("dg.t_oom"), why: fill("dg.w_oom"), note: "",
+        evidence: ["java.lang.OutOfMemoryError: Java heap space"],
+        actions: [{ id: "a9", primary: true, type: "ram", label: fill("dg.act_ram") }] }] };
       if (id === 2) return { ok: true, head: fill("dg.h_none_found"), deck: fill("dg.d_none_found"), cards: [], scanned: true };
       if (id === 1) return { ok: true, head: one("dg.h_load", { count: 1 }), deck: fill("dg.d_load"), scanned: true, cards: [{
         kind: "missing", kicker: fill("dg.k_missing"), title: fill("dg.t_missing", { name: "Sodium" }),
@@ -319,8 +326,16 @@
           { id: "a5", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris Flywheel Compat" }) }] }] };
     },
     diag_copy: async () => ({ ok: true }),
+    // Memoria (?lowram: PC de 8 GB con un modpack grande y 6 GB asignados).
+    ram_info: async () => params.has("lowram")
+      ? { ok: true, mods: 150, total_gb: 8, tier: "heavy", range: [6, 10], cap_gb: 4, recommended_gb: 4, arg: "-Xmx4G", low_ram: true,
+          current_gb: 6, profile: "NeoForge 1.21.1", warnings: ["over_cap"], sources: RAM_SOURCES }
+      : { ok: true, mods: 92, total_gb: 16, tier: "light", range: [4, 6], cap_gb: 12, recommended_gb: 6, arg: "-Xmx6G", low_ram: false,
+          current_gb: 2, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
+    ram_copy: async () => ({ ok: true, arg: "-Xmx6G" }),
     diag_open_folder: async () => true,
     diag_do: async aid => {
+      if (aid === "a9") return { ok: true, open_ram: true };
       if (aid === "a4") return { ok: true, open_versions: rows.find(r => r.name === "Create").id };
       if (aid === "a1") {
         setTimeout(() => emit("apply_progress", { id: 100000, state: "done", done: 1, total: 1 }), 400);

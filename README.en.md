@@ -44,6 +44,7 @@ Mod Updater checks your Minecraft `mods` folder, recognises each mod by its fing
 - **Prepare the server**: compare your profile with the server's and copy only what the server needs (without client-only mods).
 - **Share the configuration too**: export the list with the `config` folder so the other person gets the same mods **and** the same settings. Backups also keep the configuration.
 - **Resource packs and shaders**: *My mods* and *Explore* have a **Type** selector (Mods · Resource packs · Shaders). They are updated and installed just like mods, with a backup and Undo, and it warns you if your shaders won't show because Iris or Oculus is missing.
+- **How much memory to allocate**: based on your mods and your PC's RAM, with the value ready to paste into the launcher (the app doesn't change it for you).
 - **See the changes before updating**: the notes of every version between yours and the new one, highlighting possible world-breaking changes.
 
 <p align="center">

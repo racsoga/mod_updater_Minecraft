@@ -1491,10 +1491,57 @@ function fmtMonth(iso) {
   try { return new Date(iso).toLocaleDateString(LANG, { year: "numeric", month: "short" }); } catch { return iso; }
 }
 
-async function openAnalysis() {
+async function openAnalysis(focusRam = false) {
   show("analysis");
+  loadRam(focusRam);
   renderAnalysis(await api().analysis(anLibs));
   fillMigrateTargets();
+}
+
+/* ---------------------------------------------------------------- memoria para Minecraft */
+
+const fmtGb = n => new Intl.NumberFormat(LANG, { maximumFractionDigits: 1 }).format(n);
+
+async function loadRam(focus) {
+  const r = await api().ram_info();
+  renderRam(r);
+  if (focus) {  // desde Diagnóstico ("se quedó sin memoria")
+    $("#ram-box").scrollIntoView({ block: "start" });
+    $("#ram-box").focus({ preventScroll: true });
+  }
+}
+
+function renderRam(r) {
+  if (!r || !r.ok) { $("#ram-body").innerHTML = ""; return; }
+  const p = { low: r.range[0], high: r.range[1], count: r.mods };
+  const why = [r.tier === "vanilla" ? t("ram.why_vanilla", p) : t(`ram.why_${r.tier}`, p),
+    r.total_gb ? t("ram.why_pc", { total: r.total_gb, cap: fmtGb(r.cap_gb) }) : t("ram.why_pc_unknown")];
+  const warn = text => `<p class="ex-note warn">${esc(text)}</p>`;
+  let current = "";
+  if (r.profile === null) current = `<p class="ex-note">${esc(t("ram.current_none"))}</p>`;
+  else if (r.current_gb === null) current = `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile }))}</p>`;
+  else {
+    current = `<p class="ex-note">${esc(t("ram.current", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
+    for (const w of r.warnings) current += warn(t(`ram.w_${w}`, { gb: fmtGb(r.current_gb), cap: fmtGb(r.cap_gb ?? 0), low: r.range[0] }));
+  }
+  const sources = r.sources.map(s => `<a href="${esc(s.url)}" data-external>${esc(s.name)}</a>`).join(" · ");
+  $("#ram-body").innerHTML = `<p class="ram-rec">${esc(t("ram.recommend", { gb: fmtGb(r.recommended_gb) }))}</p>
+    <div class="ram-arg"><code>${esc(r.arg)}</code>
+      <button class="btn-small" type="button" id="ram-copy" aria-label="${esc(t("ram.copy_label", { arg: r.arg }))}">${esc(t("ram.copy"))}</button></div>
+    ${why.map(w => `<p class="an-hint">${esc(w)}</p>`).join("")}
+    ${r.low_ram ? warn(t("ram.low_ram", { low: r.range[0] })) : ""}
+    ${current}
+    <h4 class="ex-h">${esc(t("ram.where_title"))}</h4>
+    <ol class="ram-steps"><li>${esc(t("ram.step_official", { arg: r.arg }))}</li>
+      <li>${esc(t("ram.step_others", { gb: fmtGb(r.recommended_gb), mb: Math.round(r.recommended_gb * 1024) }))}</li></ol>
+    <p class="an-hint">${esc(t("ram.more_not_better"))}</p>
+    <p class="an-hint">${esc(t("ram.sources"))} ${sources}</p>`;
+  $("#ram-copy").addEventListener("click", async e => {
+    const btn = e.currentTarget;
+    const res = await api().ram_copy();
+    btn.textContent = res.ok ? t("ram.copied") : res.message;
+    setTimeout(() => { if (document.contains(btn)) btn.textContent = t("ram.copy"); }, 2000);
+  });
 }
 
 /* ---------------------------------------------------------------- pasar a otra versión */
@@ -1908,6 +1955,10 @@ async function diagAction(btn) {
   if (res.reason === "dependents" || !res.ok) {
     btn.closest(".dg-card").querySelector(".cl-error")?.remove();
     btn.closest(".dg-card").insertAdjacentHTML("beforeend", `<p class="cl-error">${esc(res.message || "")}</p>`);
+    return;
+  }
+  if (res.open_ram) {  // "Ver cuánta memoria asignar": panel de Análisis
+    openAnalysis(true);
     return;
   }
   if (res.open_versions !== undefined) {  // "Volver a una versión anterior": el panel de Versiones de Mis mods
