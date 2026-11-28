@@ -41,6 +41,16 @@ def is_pack_file(name: str) -> bool:
     return name.lower().endswith(".zip")
 
 
+def unzipped(folder_path: Path, kind: str) -> int:
+    """Packs sin comprimir (una carpeta con `pack.mcmeta`, o con `shaders/` en los shaders): el juego
+    los carga, pero no se pueden identificar ni actualizar. Solo se cuentan, para decirlo."""
+    marker = "shaders" if kind == SHADERPACKS else "pack.mcmeta"
+    try:
+        return sum(1 for p in Path(folder_path).iterdir() if p.is_dir() and (p / marker).exists())
+    except OSError:
+        return 0
+
+
 def folder(mods_dir: Path, kind: str) -> Path:
     """Carpeta de un tipo: `mods` es la del perfil; las otras están a su lado."""
     return Path(mods_dir) if kind == MODS else Path(mods_dir).parent / kind

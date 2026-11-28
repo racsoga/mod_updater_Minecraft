@@ -30,6 +30,12 @@
   "dg.anon_user": "<usuario>",
   "dg.anon_player": "<jugador>",
   "dg.anon_hidden": "<oculto>",
+  "resourcepacks.folders_one": "1 resource pack está sin comprimir (en una carpeta): Minecraft lo carga, pero no se puede identificar ni actualizar desde aquí.",
+  "resourcepacks.folders_other": "{count} resource packs están sin comprimir (en carpetas): Minecraft los carga, pero no se pueden identificar ni actualizar desde aquí.",
+  "shaderpacks.folders_one": "1 shader está sin comprimir (en una carpeta): se carga, pero no se puede identificar ni actualizar desde aquí.",
+  "shaderpacks.folders_other": "{count} shaders están sin comprimir (en carpetas): se cargan, pero no se pueden identificar ni actualizar desde aquí.",
+  "resourcepacks.head_only_folders": "Tus resource packs están sin comprimir",
+  "shaderpacks.head_only_folders": "Tus shaders están sin comprimir",
   "bs.pair_btn": "Buscar con qué otro mod choca",
   "bs.pair_round": "Con qué choca {name} · vuelta {round} de unas {total}",
   "bs.pair_keep": "{name} y lo que necesita siguen activos en todas las vueltas.",
@@ -449,7 +455,7 @@
   "scan.querying_mr": "Consultando Modrinth",
   "scan.checking_deps": "Comprobando dependencias",
 
-  "notice.no_key": "Sin key de CurseForge: solo se ha consultado Modrinth, así que algunos mods pueden salir como No encontrado.",
+  "notice.no_key": "Sin key de CurseForge: solo se ha consultado Modrinth, así que algunos pueden salir como No encontrado.",
   "notice.key_rejected": "CurseForge no acepta tu key: solo se ha consultado Modrinth. Cámbiala en Ajustes.",
 
   "ui.and": " y ",

@@ -62,3 +62,39 @@ def normalize(data: bytes) -> bytes:
 def curseforge_fingerprint(data: bytes) -> int:
     """Fingerprint CurseForge de un archivo ya leído en memoria."""
     return murmur2(normalize(data), seed=1)
+
+
+def murmur2_chunks(chunks, length: int, seed: int = 0) -> int:
+    """MurmurHash2 igual que `murmur2`, pero sobre trozos (sin tener el archivo entero en memoria).
+    `length`: longitud total de los datos (la necesita el algoritmo antes de empezar)."""
+    h = (seed ^ length) & _MASK
+    m, mask = _M, _MASK
+    rest = b""
+    for chunk in chunks:
+        data = rest + chunk if rest else chunk
+        usable = len(data) & ~3
+        rest = data[usable:]
+        if not usable:
+            continue
+        words = array("I")
+        if words.itemsize != 4:  # pragma: no cover
+            words = array("L")
+        words.frombytes(data[:usable])
+        if sys.byteorder == "big":  # pragma: no cover
+            words.byteswap()
+        for k in words:
+            k = (k * m) & mask
+            k ^= k >> 24
+            h = ((h * m) & mask) ^ ((k * m) & mask)
+    rem = len(rest)
+    if rem == 3:
+        h ^= rest[2] << 16
+    if rem >= 2:
+        h ^= rest[1] << 8
+    if rem >= 1:
+        h ^= rest[0]
+        h = (h * _M) & _MASK
+    h ^= h >> 13
+    h = (h * _M) & _MASK
+    h ^= h >> 15
+    return h

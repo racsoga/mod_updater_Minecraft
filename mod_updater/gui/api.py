@@ -526,6 +526,7 @@ class Api:
         if pack:
             self._pack_gen += 1
             extra["gen"] = self._pack_gen
+            extra["folders"] = packs_mod.unzipped(folder, kind) if folder.is_dir() else 0
         if kind == SHADERPACKS:
             extra["shader_loader"] = self._pack_loader = self._shader_loader(s)
         if pack and not folder.is_dir():  # todavía no hay carpeta: no se crea solo por revisar
@@ -634,7 +635,7 @@ class Api:
             return {"ok": False, "message": t("apply.no_scan")}
         if kind != MODS and gen is not None and gen != self._pack_gens.get(kind):
             return {"ok": False, "message": t("apply.no_scan")}  # la lista que se ve es de una revisión anterior
-        if self._bisect_active():
+        if kind == MODS and self._bisect_active():  # la búsqueda por mitades solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         rows, row_s = self._view(kind)
         chosen = [rows[i] for i in sorted(set(ids)) if 0 <= i < len(rows) and row_s[i] in ("up", "dep")]
@@ -914,7 +915,7 @@ class Api:
         """Instala el plan preparado con install_plan (misma pantalla y copia que al actualizar)."""
         if not self._install:
             return {"ok": False, "message": t("apply.nothing")}
-        if self._bisect_active():
+        if self._install_kind == MODS and self._bisect_active():  # la búsqueda solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         s = self._settings()
         if self._running(s.mods_path.parent):
@@ -1218,7 +1219,7 @@ class Api:
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("cl.err_network")}
         if v is None or self._is_current(r, v) or not v["url"] or not v["file"]:
             return {"ok": False, "message": t("pin.err_version")}
-        if self._bisect_active():
+        if kind == MODS and self._bisect_active():  # la búsqueda por mitades solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "message": t("apply.busy")}

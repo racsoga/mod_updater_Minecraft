@@ -309,7 +309,9 @@ function showResults(data) {
   // Shaders sin Iris ni Oculus: no se verían. Se avisa con un atajo para buscar el cargador.
   const noLoader = kind === "shaderpacks" && !data.shader_loader
     ? `<li class="bad"><span>${esc(t("sh.no_loader"))} <button class="linkbtn" type="button" data-find-loader>${esc(t("sh.find_loader"))}</button></span></li>` : "";
-  $("#notices").innerHTML = noLoader + (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
+  // Packs sin comprimir: se cargan, pero no se pueden gestionar (si no hay ningún .zip, lo dice el titular).
+  const folders = data.folders && data.rows.length ? `<li>${esc(t(`${kind}.folders`, { count: data.folders }))}</li>` : "";
+  $("#notices").innerHTML = noLoader + folders + (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
     + data.notices.map(n => `<li>${esc(n)}</li>`).join("");
   // Detalles: avisos que no requieren nada de ti.
   $("#details").hidden = !data.details.length;
@@ -513,9 +515,9 @@ function summary() {
 
   $("#btn-ex-kind").hidden = true;
   if (!MODS.length) {  // carpeta sin mods (o sin packs; o todavía sin carpeta de packs)
-    const missing = CUR && CUR.missing_folder;
-    $("#headline").textContent = tk(missing ? "ui.head_missing" : "ui.head_empty");
-    $("#deck").textContent = tk(missing ? "ui.deck_missing" : "ui.deck_empty");
+    const missing = CUR && CUR.missing_folder, folders = (CUR && CUR.folders) || 0;
+    $("#headline").textContent = folders ? tk("ui.head_only_folders") : tk(missing ? "ui.head_missing" : "ui.head_empty");
+    $("#deck").textContent = folders ? t(`${KIND}.folders`, { count: folders }) : tk(missing ? "ui.deck_missing" : "ui.deck_empty");
     $("#go").hidden = true;
     if (KIND === "mods") {
       $("#btn-recheck").hidden = false;
@@ -837,7 +839,7 @@ document.addEventListener("keydown", e => {
   if (document.body.classList.contains("drawer-open")) return;  // con un panel abierto, sus teclas mandan
   if ($("#screen-results").hidden) return;
   if (e.key === "/" && !["INPUT", "SELECT"].includes(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("#go").disabled) $("#go").click();
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("#go").disabled && !$("#go").hidden) $("#go").click();
 });
 
 function selectTab(name) {

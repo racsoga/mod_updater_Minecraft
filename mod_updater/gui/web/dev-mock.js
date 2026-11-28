@@ -100,7 +100,8 @@
         setTimeout(() => emit("progress", { phase: "read", label: "…", done: 1, total: 2 }), 50);
         setTimeout(() => emit("progress", { phase: "mr", label: "Consultando Modrinth" }), 250);
         setTimeout(() => emit("results", { kind, rows: JSON.parse(JSON.stringify(rowsK || [])), details: [], warnings: [], notices: [],
-          missing_folder: !rowsK, shader_loader: params.has("noiris") ? null : "Iris",
+          missing_folder: !rowsK && !params.has("rpfolders"), folders: params.has("rpfolders") && kind === "resourcepacks" ? 2 : 0,
+          shader_loader: params.has("noiris") ? null : "Iris",
           env: { mods_dir: settings.mods_dir.replace(/mods$/, kind), minecraft_version: settings.minecraft_version, loader: "NeoForge", curseforge: !!keySource } }), 500);
         return true;
       }

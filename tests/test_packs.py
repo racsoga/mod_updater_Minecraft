@@ -445,3 +445,27 @@ def test_interrupted_shader_update_is_restored_into_shaderpacks(app, game):
     assert (game / "shaderpacks" / "BSL_v10.1.3.zip").read_bytes() == OLD
     assert list((game / "mods").iterdir()) == []
     assert a.interrupted() is None
+
+
+# --------------------------------------------------------------------------- pasada de QA (hito 12)
+
+def test_unzipped_packs_are_counted_not_hidden(app, game):
+    a, win = app
+    rp = game / "resourcepacks"
+    (rp / "MiPack").mkdir(parents=True)
+    (rp / "MiPack" / "pack.mcmeta").write_text("{}")
+    (rp / "otra-carpeta").mkdir()  # sin pack.mcmeta: no es un pack
+    a.start_scan("resourcepacks")
+    assert _results(win)["folders"] == 1
+    sh = game / "shaderpacks" / "MiShader"
+    (sh / "shaders").mkdir(parents=True)
+    a.start_scan("shaderpacks")
+    assert _results(win)["folders"] == 1
+
+
+def test_a_bisect_does_not_block_pack_updates(app, game):
+    a, win = app
+    a.start_scan("shaderpacks")
+    a._bisect_active = lambda: True  # solo renombra mods: los shaders no le afectan
+    assert a.apply([0], "shaderpacks")["ok"] is True
+    assert (game / "shaderpacks" / "BSL_v10.1.4.zip").exists()

@@ -30,6 +30,12 @@
   "dg.anon_user": "<user>",
   "dg.anon_player": "<player>",
   "dg.anon_hidden": "<hidden>",
+  "resourcepacks.folders_one": "1 resource pack is unzipped (in a folder): Minecraft loads it, but it can't be identified or updated from here.",
+  "resourcepacks.folders_other": "{count} resource packs are unzipped (in folders): Minecraft loads them, but they can't be identified or updated from here.",
+  "shaderpacks.folders_one": "1 shader is unzipped (in a folder): it loads, but it can't be identified or updated from here.",
+  "shaderpacks.folders_other": "{count} shaders are unzipped (in folders): they load, but they can't be identified or updated from here.",
+  "resourcepacks.head_only_folders": "Your resource packs are unzipped",
+  "shaderpacks.head_only_folders": "Your shaders are unzipped",
   "bs.pair_btn": "Find which other mod it clashes with",
   "bs.pair_round": "What {name} clashes with · round {round} of about {total}",
   "bs.pair_keep": "{name} and what it needs stay enabled in every round.",
@@ -449,7 +455,7 @@
   "scan.querying_mr": "Checking Modrinth",
   "scan.checking_deps": "Checking dependencies",
 
-  "notice.no_key": "No CurseForge key: only Modrinth was checked, so some mods may show as Not found.",
+  "notice.no_key": "No CurseForge key: only Modrinth was checked, so some may show as Not found.",
   "notice.key_rejected": "CurseForge doesn't accept your key: only Modrinth was checked. Change it in Settings.",
 
   "ui.and": " and ",
