@@ -27,7 +27,8 @@ Regla (lo único nuestro es elegir, dentro de cada tramo, el valor que se recomi
    valor alto de los dos primeros tramos (4 y 6) y 8 GB en el tercero, el valor de [MM] ("most packs")
    y el máximo de [EN] para 12 y 16 GB.
 2. Tope según la RAM del PC [CF]: hasta 4 GB → 1,5 GB; hasta 8 GB → 4 GB; más → dejar 4 GB a Windows.
-   Nunca más del 75 % de la RAM ni más de 12 GB [CF].
+   Nunca más del 75 % de la RAM ni más de 12 GB [CF]. (El tope sigue a [CF]; [EN] es más prudente con
+   16 GB, 8 GB, pero solo se usa para elegir los 8 GB recomendados de un modpack grande.)
 3. Se recomienda lo menor de (1) y (2). Si el tope no llega al mínimo del tramo, se avisa.
 """
 
@@ -55,9 +56,11 @@ SOURCES = [
     ("CurseForge", "https://blog.curseforge.com/how-to-allocate-more-ram-to-minecraft/"),
     ("Enigmatica", "https://github.com/EnigmaticaModpacks/Docs-Main/blob/master/help-desk/guides/allocating-memory.md"),
     ("ModdedMC Wiki", "https://moddedmc.net/wiki/outofmemoryerror-heap-space"),
+    ("allthings.how", "https://allthings.how/minecraft-how-to-allocate-more-ram-across-java-launchers/"),
 ]
 
-_XMX = re.compile(r"-Xmx(\d+(?:\.\d+)?)([gGmMkK]?)\b")
+# Como la JVM: -Xmx en mayúsculas, un entero y unidad opcional (sin unidad = bytes); ni dentro de otra palabra.
+_XMX = re.compile(r"(?<!\S)-Xmx(\d+)([tTgGmMkK]?)(?!\S)")
 
 
 @dataclass
@@ -70,7 +73,7 @@ class Advice:
     recommended_gb: float
     low_ram: bool = False  # el PC no llega al mínimo del tramo
     current_gb: float | None = None
-    warnings: list[str] = field(default_factory=list)  # códigos: too_much / over_cap / too_little
+    warnings: list[str] = field(default_factory=list)  # códigos: too_much / over_cap / too_little / no_setting
 
     @property
     def arg(self) -> str:
@@ -92,14 +95,17 @@ def cap_for(total_gb: int | None) -> float | None:
     """Lo máximo que conviene asignar en un PC con `total_gb` de RAM [CF]."""
     if not total_gb:
         return None
+    share = total_gb * MAX_SHARE
     if total_gb <= 4:
-        return 1.5
+        return min(1.5, share)
     if total_gb <= 8:
-        return 4
-    return min(total_gb - LEAVE_FOR_WINDOWS_GB, total_gb * MAX_SHARE, MAX_USEFUL_GB)
+        return min(4, share)
+    return min(total_gb - LEAVE_FOR_WINDOWS_GB, share, MAX_USEFUL_GB)
 
 
-def advise(mods: int, total_gb: int | None, current_gb: float | None = None) -> Advice:
+def advise(mods: int, total_gb: int | None, current_gb: float | None = None, has_profile: bool = False) -> Advice:
+    """`current_gb`: lo que tiene el perfil del launcher (None si no tiene -Xmx o no hay perfil);
+    `has_profile`: se encontró el perfil (para avisar si no tiene ajuste de memoria)."""
     tier = tier_for(mods)
     low, high, rec = TIERS[tier]
     cap = cap_for(total_gb)
@@ -111,8 +117,10 @@ def advise(mods: int, total_gb: int | None, current_gb: float | None = None) -> 
             a.warnings.append("too_much")  # más memoria no siempre es mejor [CF]
         elif cap is not None and current_gb > cap:
             a.warnings.append("over_cap")  # deja poco a Windows
-        elif current_gb < low:
+        elif current_gb < min(low, recommended):  # en un PC justo, lo recomendado ya es menos que el tramo
             a.warnings.append("too_little")
+    elif has_profile and tier != "vanilla":
+        a.warnings.append("no_setting")  # usa el valor por defecto del launcher: con mods, mejor ponerlo
     return a
 
 
@@ -153,15 +161,17 @@ def parse_xmx(args: str | None) -> float | None:
     if not found:
         return None
     value, unit = found[-1]
-    n = float(value)
-    return {"g": n, "m": n / 1024, "k": n / 1024**2, "": n / 1024**3}[unit.lower()]
+    n = int(value)
+    return {"t": n * 1024, "g": n, "m": n / 1024, "k": n / 1024**2, "": n / 1024**3}[unit.lower()]
 
 
-def launcher_profile(launcher_dir: Path, game_dir: Path) -> dict | None:
-    """Perfil del launcher oficial que usa esa carpeta de partida: {name, xmx (GB o None)}.
-    Solo lee `launcher_profiles.json`; nunca lo modifica."""
+def launcher_profile(launcher_dir: Path, game_dir: Path, loader: str | None = None) -> dict | None:
+    """Perfil del launcher oficial que usa esa carpeta de partida: {name, type, version, xmx (GB o None)}.
+    Si varios la usan (en la carpeta por defecto, "Última versión" y el de NeoForge), se prefiere el del
+    `loader` del perfil de la app y, después, el usado más recientemente. Solo lee
+    `launcher_profiles.json`; nunca lo modifica."""
     try:
-        data = json.loads((Path(launcher_dir) / "launcher_profiles.json").read_text(encoding="utf-8"))
+        data = json.loads((Path(launcher_dir) / "launcher_profiles.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     profiles = data.get("profiles") if isinstance(data, dict) else None
@@ -174,10 +184,18 @@ def launcher_profile(launcher_dir: Path, game_dir: Path) -> dict | None:
         if not isinstance(p, dict):
             continue
         gd = p.get("gameDir")
-        where = os.path.normcase(os.path.abspath(gd)) if isinstance(gd, str) and gd else default
+        where = os.path.normcase(os.path.abspath(os.path.join(launcher_dir, gd))) if isinstance(gd, str) and gd else default
         if where == target:
             found.append(p)
     if not found:
         return None
-    p = max(found, key=lambda x: str(x.get("lastUsed") or ""))
-    return {"name": p.get("name") or "", "xmx": parse_xmx(p.get("javaArgs"))}
+    def text(v) -> str:
+        return v if isinstance(v, str) else ""
+
+    def rank(x: dict) -> tuple:
+        own = bool(loader) and loader.lower() in text(x.get("lastVersionId")).lower()
+        return (own, text(x.get("lastUsed")))
+
+    p = max(found, key=rank)
+    return {"name": text(p.get("name")), "type": text(p.get("type")), "version": text(p.get("lastVersionId")),
+            "xmx": parse_xmx(text(p.get("javaArgs")))}

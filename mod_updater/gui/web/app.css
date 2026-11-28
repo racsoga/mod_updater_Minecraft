@@ -260,7 +260,8 @@ a:hover { text-decoration: underline; }
 .mg-box { margin-top: 16px; }
 /* Memoria para Minecraft (Análisis) */
 .ram-box { margin-top: 16px; }
-.ram-box:focus { outline: none; }
+#ram-title:focus { outline: none; }
+#ram-title:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; border-radius: 4px; }
 .ram-rec { margin: 16px 0 10px; font-size: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .ram-arg { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ram-arg code { font: 500 15px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--text);

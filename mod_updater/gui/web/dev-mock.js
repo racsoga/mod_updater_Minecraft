@@ -71,7 +71,8 @@
   let installKind = "mods";
   const RAM_SOURCES = [{ name: "CurseForge", url: "https://blog.curseforge.com/how-to-allocate-more-ram-to-minecraft/" },
     { name: "Enigmatica", url: "https://github.com/EnigmaticaModpacks/Docs-Main/blob/master/help-desk/guides/allocating-memory.md" },
-    { name: "ModdedMC Wiki", url: "https://moddedmc.net/wiki/outofmemoryerror-heap-space" }];
+    { name: "ModdedMC Wiki", url: "https://moddedmc.net/wiki/outofmemoryerror-heap-space" },
+    { name: "allthings.how", url: "https://allthings.how/minecraft-how-to-allocate-more-ram-across-java-launchers/" }];
   window.pywebview = { api: {
     get_state: state,
     profile_switch: async id => { profs.forEach(p => p.active = p.id === id); return { ok: true, state: await state() }; },

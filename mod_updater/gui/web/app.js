@@ -1493,33 +1493,33 @@ function fmtMonth(iso) {
 
 async function openAnalysis(focusRam = false) {
   show("analysis");
-  loadRam(focusRam);
-  renderAnalysis(await api().analysis(anLibs));
+  // Las dos a la vez; se desplaza al panel de memoria cuando Análisis ya ha pintado lo de encima.
+  const [ram, an] = await Promise.all([api().ram_info(), api().analysis(anLibs)]);
+  renderRam(ram);
+  renderAnalysis(an);
   fillMigrateTargets();
+  if (focusRam) {  // desde Diagnóstico ("se quedó sin memoria")
+    $("#ram-box").scrollIntoView({ block: "start" });
+    $("#ram-title").focus({ preventScroll: true });
+  }
 }
 
 /* ---------------------------------------------------------------- memoria para Minecraft */
 
 const fmtGb = n => new Intl.NumberFormat(LANG, { maximumFractionDigits: 1 }).format(n);
 
-async function loadRam(focus) {
-  const r = await api().ram_info();
-  renderRam(r);
-  if (focus) {  // desde Diagnóstico ("se quedó sin memoria")
-    $("#ram-box").scrollIntoView({ block: "start" });
-    $("#ram-box").focus({ preventScroll: true });
-  }
-}
-
 function renderRam(r) {
   if (!r || !r.ok) { $("#ram-body").innerHTML = ""; return; }
   const p = { low: r.range[0], high: r.range[1], count: r.mods };
-  const why = [r.tier === "vanilla" ? t("ram.why_vanilla", p) : t(`ram.why_${r.tier}`, p),
+  const why = [t(`ram.why_${r.tier}`, p),
     r.total_gb ? t("ram.why_pc", { total: r.total_gb, cap: fmtGb(r.cap_gb) }) : t("ram.why_pc_unknown")];
   const warn = text => `<p class="ex-note warn">${esc(text)}</p>`;
   let current = "";
   if (r.profile === null) current = `<p class="ex-note">${esc(t("ram.current_none"))}</p>`;
-  else if (r.current_gb === null) current = `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile }))}</p>`;
+  else if (r.current_gb === null) {
+    current = `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile }))}</p>`;
+    if (r.warnings.includes("no_setting")) current += warn(t("ram.w_no_setting", { arg: r.arg }));
+  }
   else {
     current = `<p class="ex-note">${esc(t("ram.current", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
     for (const w of r.warnings) current += warn(t(`ram.w_${w}`, { gb: fmtGb(r.current_gb), cap: fmtGb(r.cap_gb ?? 0), low: r.range[0] }));
@@ -1529,10 +1529,10 @@ function renderRam(r) {
     <div class="ram-arg"><code>${esc(r.arg)}</code>
       <button class="btn-small" type="button" id="ram-copy" aria-label="${esc(t("ram.copy_label", { arg: r.arg }))}">${esc(t("ram.copy"))}</button></div>
     ${why.map(w => `<p class="an-hint">${esc(w)}</p>`).join("")}
-    ${r.low_ram ? warn(t("ram.low_ram", { low: r.range[0] })) : ""}
+    ${r.low_ram ? warn(t(r.tier === "vanilla" ? "ram.low_ram_vanilla" : "ram.low_ram", { low: r.range[0] })) : ""}
     ${current}
     <h4 class="ex-h">${esc(t("ram.where_title"))}</h4>
-    <ol class="ram-steps"><li>${esc(t("ram.step_official", { arg: r.arg }))}</li>
+    <ol class="ram-steps"><li>${esc(t(r.current_gb === null ? "ram.step_official_add" : "ram.step_official", { arg: r.arg }))}</li>
       <li>${esc(t("ram.step_others", { gb: fmtGb(r.recommended_gb), mb: Math.round(r.recommended_gb * 1024) }))}</li></ol>
     <p class="an-hint">${esc(t("ram.more_not_better"))}</p>
     <p class="an-hint">${esc(t("ram.sources"))} ${sources}</p>`;
@@ -1540,6 +1540,7 @@ function renderRam(r) {
     const btn = e.currentTarget;
     const res = await api().ram_copy();
     btn.textContent = res.ok ? t("ram.copied") : res.message;
+    $("#ram-status").textContent = res.ok ? t("ram.copied") : res.message;
     setTimeout(() => { if (document.contains(btn)) btn.textContent = t("ram.copy"); }, 2000);
   });
 }
