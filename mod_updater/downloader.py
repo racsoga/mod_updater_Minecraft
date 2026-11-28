@@ -134,7 +134,8 @@ def friendly_error(exc: BaseException) -> str:
 
 
 def apply_one(
-    res: Resolution, mods_dir: Path, backup_dir: Path, session_for: SessionFor, on_state=None, before_change=None
+    res: Resolution, mods_dir: Path, backup_dir: Path, session_for: SessionFor, on_state=None, before_change=None,
+    ext: str = ".jar",
 ) -> Outcome:
     """Actualiza (si hay jar viejo) o instala (si `res.mod` es None) un mod.
 
@@ -151,8 +152,8 @@ def apply_one(
     new_name = res.new_file_name or ""
     if not res.download_url or not new_name:
         return Outcome(res, False, t("dl.no_url"))
-    # .jar (mods) o .zip (resource packs y shaders); nada de rutas.
-    if Path(new_name).name != new_name or not new_name.lower().endswith((".jar", ".zip")):
+    # `ext`: .jar en mods, .zip en resource packs y shaders; nada de rutas.
+    if Path(new_name).name != new_name or not new_name.lower().endswith(ext):
         return Outcome(res, False, t("dl.bad_name", name=new_name))
     if old is not None and not old.exists():
         return Outcome(res, False, t("dl.old_missing"))
@@ -437,6 +438,7 @@ def apply_updates(
     curseforge_session: requests.Session | None,
     progress=None,
     on_state=None,
+    ext: str = ".jar",
 ) -> tuple[Path, list[Outcome]]:
     """Aplica las actualizaciones. Devuelve (carpeta de backup, resultados).
 
@@ -459,7 +461,7 @@ def apply_updates(
         notify = (lambda name, r=res: on_state(r, name)) if on_state else None
         pending: dict = {}
         outcome = apply_one(res, mods_dir, backup_dir, session_for, notify,
-                            before_change=lambda info, r=res: pending.setdefault("e", log.begin(r, info)))
+                            before_change=lambda info, r=res: pending.setdefault("e", log.begin(r, info)), ext=ext)
         log.finish(outcome, pending.get("e"))
         outcomes.append(outcome)
         if on_state:

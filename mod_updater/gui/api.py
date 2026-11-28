@@ -223,6 +223,9 @@ class Api:
         # Revisión de resource packs y shaders, aparte de la de mods (que usan Diagnóstico, Análisis...):
         # tipo -> (filas, estado de cada fila). Sus filas se numeran desde 0 y las llamadas llevan el tipo.
         self._packs: dict[str, tuple[list[Resolution], list[str]]] = {}
+        self._pack_gens: dict[str, int] = {}  # número de cada revisión de packs: una vista vieja no aplica
+        self._pack_gen = 0
+        self._pack_loader: str | None = None  # Iris/Oculus visto en la última revisión de shaders
         self._import: dict | None = None    # lista importada y comparada, pendiente de confirmar
         self._window = None
         self._busy = threading.Lock()
@@ -433,6 +436,7 @@ class Api:
         s.setup_done = True
         save_settings(s, self._settings_file)
         self._packs = {}  # resourcepacks y shaderpacks cuelgan de la carpeta de mods, que puede haber cambiado
+        self._install, self._install_kind = [], MODS  # la cesta se comprobó contra la carpeta anterior
         return {"ok": True, "state": self.get_state()}
 
     def forget_key(self) -> dict:
@@ -515,10 +519,14 @@ class Api:
                     "loader": LOADER_LABEL.get(s.loader, s.loader), "curseforge": curseforge}
 
         extra = {"kind": kind}
+        if pack:
+            self._pack_gen += 1
+            extra["gen"] = self._pack_gen
         if kind == SHADERPACKS:
-            extra["shader_loader"] = self._shader_loader(s)
+            extra["shader_loader"] = self._pack_loader = self._shader_loader(s)
         if pack and not folder.is_dir():  # todavía no hay carpeta: no se crea solo por revisar
             self._packs[kind] = ([], [])
+            self._pack_gens[kind] = self._pack_gen
             return {"rows": [], "details": [], "warnings": [], "notices": [], "missing_folder": True,
                     "env": env(bool(s.use_curseforge and self._get_key()[0])), **extra}
 
@@ -583,6 +591,7 @@ class Api:
         data = serialize(results, plan, allow_beta=s.allow_beta)
         if pack:
             self._packs[kind] = (results, [row["s"] for row in data["rows"]])
+            self._pack_gens[kind] = self._pack_gen
         else:
             self._results, self._plan = results, plan
             self._forget_client_state()
@@ -611,7 +620,7 @@ class Api:
             return None
         return rows[i] if 0 <= i < len(rows) else None
 
-    def apply(self, ids: list[int], kind: str = MODS) -> dict:
+    def apply(self, ids: list[int], kind: str = MODS, gen: int | None = None) -> dict:
         """Aplica los cambios elegidos (filas "up" y "dep") en segundo plano. `kind`: el tipo de la
         lista (mods, resource packs o shaders).
 
@@ -619,6 +628,8 @@ class Api:
         """
         if (self._plan is None) if kind == MODS else (kind not in self._packs):
             return {"ok": False, "message": t("apply.no_scan")}
+        if kind != MODS and gen is not None and gen != self._pack_gens.get(kind):
+            return {"ok": False, "message": t("apply.no_scan")}  # la lista que se ve es de una revisión anterior
         if self._bisect_active():
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         rows, row_s = self._view(kind)
@@ -665,8 +676,11 @@ class Api:
                     payload["state"] = state
                 self._emit("apply_progress", payload | {"done": done})
 
+            folder = packs_mod.folder(s.mods_path, kind)
+            if kind != MODS and folder.parent.is_dir():
+                folder.mkdir(exist_ok=True)  # el primer shader o resource pack (nunca se crea la partida)
             backup_dir, outcomes = apply_updates(
-                chosen, packs_mod.folder(s.mods_path, kind),
+                chosen, folder, ext=".jar" if kind == MODS else ".zip",
                 modrinth_session=mr.session, curseforge_session=cf.session if cf else None,
                 on_state=on_state,
             )
@@ -809,7 +823,9 @@ class Api:
         self._install_kind = kind
         overlaps = [] if pack else self._overlaps([r for r in chosen if id(r) not in blocked])
         # Sin Iris u Oculus, un shader no hace nada: la interfaz lo avisa con un atajo para buscar Iris.
-        no_loader = kind == SHADERPACKS and bool(self._install) and not self._shader_loader(s)
+        have = (packs_mod.shader_loader([r.mod for r in self._results if r.mod is not None]) if self._results
+                else self._pack_loader)  # sin volver a leer los mods fuera del bloqueo
+        no_loader = kind == SHADERPACKS and bool(self._install) and not have
         rows = [{"id": 100000 + i, "s": "dep" if r.kind == INSTALL else "up", "name": r.name, "icon": r.icon_url,
                  "from": r.current_version if r.kind != INSTALL else None, "to": r.new_version,
                  "beta": r.new_channel not in (None, "release"), "neededBy": list(r.required_by), "size": r.new_size}

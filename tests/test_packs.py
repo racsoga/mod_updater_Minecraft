@@ -335,3 +335,53 @@ def test_pack_rows_from_another_folder_are_refused(app, game, tmp_path):
     save_settings(s, tmp_path / "s.json")
     assert a.apply([0], "shaderpacks")["ok"] is False
     assert (game / "shaderpacks" / "BSL_v10.1.3.zip").exists()
+
+
+def test_first_shader_creates_the_folder_but_never_the_game_folder(app, game, tmp_path):
+    a, win = app
+    import shutil
+    shutil.rmtree(game / "shaderpacks")  # partida nueva: aún no hay shaderpacks
+    a._results = [Resolution(mod=_mod("iris"), status=AL_DIA, project_name="Iris")]
+    a.install_plan([{"source": MR, "id": "bsl", "name": "BSL Shaders"}], "shaderpacks")
+    assert a.install_start()["ok"] is True
+    done = [p for e, p in win.events if e == "apply_done"][-1]
+    assert done["failed"] == [] and (game / "shaderpacks" / "BSL_v10.1.4.zip").read_bytes() == NEW
+
+
+def test_stale_pack_view_cannot_apply_after_a_silent_rescan(app, game):
+    a, win = app
+    a.start_scan("shaderpacks")
+    gen = _results(win)["gen"]
+    a._packs = {}  # lo que hace Deshacer (desde Ajustes o al recuperar): las revisiones de packs se descartan
+    a.explore_search({"kind": "shaderpacks"})  # Explorar la rehace en silencio
+    assert a.apply([0], "shaderpacks", gen)["ok"] is False  # los ids de la vista vieja ya no valen
+    a.start_scan("shaderpacks")
+    assert a.apply([0], "shaderpacks", _results(win)["gen"])["ok"] is True
+
+
+def test_file_extension_must_match_the_kind(app, game):
+    a, win = app
+    import mod_updater.gui.api as api_mod
+    a.start_scan("shaderpacks")
+    row = a._packs["shaderpacks"][0][0]
+    row.new_file_name = "BSL_v10.1.4.jar"  # un pack no puede dejar un .jar en shaderpacks
+    a.apply([0], "shaderpacks")
+    done = [p for e, p in win.events if e == "apply_done"][-1]
+    assert done["updated"] == 0 and done["failed"]
+    assert not (game / "shaderpacks" / "BSL_v10.1.4.jar").exists()
+
+
+def test_no_versions_note_names_the_type_not_the_internal_loader():
+    from mod_updater.resolver import loader_label
+    assert loader_label("shader") == "Shaders" and loader_label("resourcepack") == "Resource packs"
+    assert loader_label("neoforge") == "neoforge"
+
+
+def test_settings_save_drops_the_explore_basket(app, game, tmp_path):
+    a, win = app
+    (game / "shaderpacks" / "BSL_v10.1.3.zip").unlink()
+    a.install_plan([{"source": MR, "id": "bsl", "name": "BSL Shaders"}], "shaderpacks")
+    other = tmp_path / "otra" / ".minecraft" / "mods"
+    other.mkdir(parents=True)
+    a.save_setup({"mods_dir": str(other), "loader": "neoforge", "minecraft_version": "1.21.1"})
+    assert a.install_start()["ok"] is False

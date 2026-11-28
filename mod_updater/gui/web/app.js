@@ -206,6 +206,12 @@ function kindButtons(current) {
   return KINDS.map(k => `<button type="button" data-kind="${k}" aria-pressed="${k === current}">${esc(t(`kind.${k}`))}</button>`).join("");
 }
 
+// Tras Deshacer o restaurar, las carpetas han cambiado: hay que volver a revisar cualquier tipo.
+function forgetViews() {
+  for (const k of KINDS) VIEWS[k] = null;
+  DATA = null;
+}
+
 function setKind(kind) {
   if (kind === KIND || !KINDS.includes(kind)) return;
   KIND = kind;
@@ -216,7 +222,7 @@ function setKind(kind) {
 const STEPS = ["read", "cf", "mr", "deps"];
 const BASE = { read: 0, cf: 60, mr: 75, deps: 90 };
 
-function startScan(kind) {
+async function startScan(kind) {
   if (typeof kind === "string" && KINDS.includes(kind)) KIND = kind;  // desde un botón llega el evento
   $("#scan-title").textContent = tk("ui.scan_title");
   $("#step-read").textContent = tk("ui.step_read");
@@ -227,7 +233,11 @@ function startScan(kind) {
   for (const li of document.querySelectorAll("#scan-steps li")) li.className = "";
   $(".step-cf").textContent = state.has_key && state.settings.use_curseforge ? t("ui.step_cf") : t("ui.step_cf_skipped");
   show("scan");
-  api().start_scan(KIND);
+  if (!(await api().start_scan(KIND))) {  // otra tarea en marcha (p. ej. Explorar revisando packs)
+    $("#scan-error-text").textContent = t("scan.busy");
+    $("#scan-error").hidden = false;
+    $("#scan-label").textContent = t("ui.scan_unfinished");
+  }
 }
 
 function setProgress(pct) {
@@ -277,7 +287,10 @@ function showResults(data) {
   const kind = data.kind || "mods";
   VIEWS[kind] = data;
   if (kind === "mods") DATA = data;
-  if (kind !== KIND) return;  // llegó la revisión de otro tipo: se guarda para cuando se elija
+  if (kind !== KIND) {  // llegó la revisión de otro tipo: se guarda para cuando se elija
+    if (!$("#screen-scan").hidden) startScan(KIND);  // y si se esperaba la de este, se pide
+    return;
+  }
   picking = false; PICK.clear();  // las filas cambian: lo marcado antes apuntaría a otros mods
   CUR = data;
   $("#kinds").innerHTML = kindButtons(KIND);
@@ -411,7 +424,7 @@ function render() {
   $("#list").innerHTML = html || (!MODS.length
     ? (KIND === "mods" ? `<div class="empty">${esc(t("ui.list_empty"))} <button class="linkbtn" type="button" data-go-settings>${esc(t("ui.open_settings"))}</button></div>`
       : `<div class="empty">${CUR && CUR.missing_folder ? "" : `${esc(tk("ui.list_empty"))} `}<button class="linkbtn" type="button" data-go-explore>${esc(t("ui.tab_explore"))}</button></div>`)
-    : `<div class="empty">${esc(t("ui.no_match", { query }))} <button class="linkbtn" type="button" data-clear>${esc(t("ui.clear_search"))}</button></div>`);
+    : `<div class="empty">${esc(tk("ui.no_match", { query }))} <button class="linkbtn" type="button" data-clear>${esc(t("ui.clear_search"))}</button></div>`);
 
   const master = $("[data-all]");
   if (master) {
@@ -545,12 +558,13 @@ let APPLY = [];  // filas que se están aplicando
 
 async function startApply() {
   const chosen = MODS.filter(m => m.checked);
-  const res = await api().apply(chosen.map(m => m.id), KIND);
+  const res = await api().apply(chosen.map(m => m.id), KIND, CUR ? CUR.gen ?? null : null);
   if (!res.ok) {
     $("#summary").innerHTML = `<span class="count">${esc(t("ui.cannot_start"))}</span><span class="warn">${esc(res.message)}</span>`;
     return;
   }
   APPLY = chosen.map(m => ({ ...m, state: "queued", message: "" }));
+  applyTexts(KIND);
   $("#apply-label").textContent = t("ui.apply_count", { done: 0, count: APPLY.length });
   $("#apply-bar > span").style.width = "0%";
   renderApply();
@@ -749,8 +763,9 @@ async function rollbackTo(btn) {
     $("#cl-versions").insertAdjacentHTML("afterbegin", `<p class="cl-error">${esc(res.message)}</p>`);
     return;
   }
+  const kind = clKind;
   closeChangelog();
-  startApplyRows(res.rows);
+  startApplyRows(res.rows, kind);
 }
 
 function renderChangelog(res) {
@@ -845,7 +860,8 @@ function applyBisectLock() {
 
 function goMods() {
   if (modsStale) { modsStale = false; VIEWS.mods = null; startScan("mods"); return; }
-  if (modsScreen && modsScreen !== "apply") show(modsScreen);
+  if (modsScreen === "results" && !VIEWS[KIND]) startScan();  // tras Deshacer: lo que se veía ya no vale
+  else if (modsScreen && modsScreen !== "apply") show(modsScreen);
   else if (VIEWS[KIND]) showResults(VIEWS[KIND]);
   else startScan();
 }
@@ -1017,8 +1033,14 @@ function mlHelp(text, bad = false) {
   $("#ml-help").textContent = text;
 }
 
-function startApplyRows(rows) {
+function applyTexts(kind) {
+  $("#apply-title").textContent = tk("ui.apply_title", {}, kind);
+  $("#apply-deck").textContent = tk("ui.apply_deck", {}, kind);
+}
+
+function startApplyRows(rows, kind = "mods") {
   APPLY = rows.map(r => ({ ...r, state: "queued", message: "" }));
+  applyTexts(kind);
   $("#apply-label").textContent = t("ui.apply_count", { done: 0, count: APPLY.length });
   $("#apply-bar > span").style.width = "0%";
   renderApply();
@@ -1314,7 +1336,7 @@ function renderPlanReview(res, onStart) {
     if (!go.ok) { $("#ex-d-body").insertAdjacentHTML("afterbegin", `<p class="cl-error">${esc(go.message)}</p>`); return; }
     closeExDrawer();
     if (onStart) onStart();
-    startApplyRows(res.rows);
+    startApplyRows(res.rows, res.kind || "mods");
   });
 }
 
@@ -1742,6 +1764,7 @@ function wire() {
     const btn = $("#btn-undo");
     btn.disabled = true;
     const res = await api().undo_last();
+    forgetViews();
     const help = $("#undo-help");
     help.className = `help undo-help ${res.ok ? "ok" : "bad"}`;
     help.textContent = [res.message, ...(res.errors || [])].join(" ");
@@ -1752,6 +1775,7 @@ function wire() {
   });
   $("#btn-undo-last").addEventListener("click", async () => {
     const res = await api().undo_last();
+    forgetViews();
     $("#backups-help").className = `help ${res.ok ? "ok" : "bad"}`;
     $("#backups-help").textContent = [res.message, ...(res.errors || [])].join(" ");
     refreshBackups(false);
@@ -1788,6 +1812,7 @@ function wireRecover() {
     const btn = $("#btn-restore");
     btn.disabled = true;
     const res = await api().restore_interrupted();
+    forgetViews();
     const help = $("#recover-help");
     help.className = `help undo-help ${res.ok ? "ok" : "bad"}`;
     help.textContent = [res.message, ...(res.errors || [])].join(" ");
