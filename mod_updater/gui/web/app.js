@@ -59,6 +59,16 @@ function show(screen) {
   $("#pickbar").hidden = screen !== "results" || !picking;
   for (const chip of [$("#chip-folder"), $("#chip-env")]) chip.hidden = screen === "setup" || !chip.textContent.trim();
   window.scrollTo(0, 0);
+  // Si el foco se ha quedado en la pantalla que se oculta (o en ninguna), pasa al título de la nueva:
+  // así el teclado y el lector de pantalla siguen donde está la persona.
+  const active = document.activeElement;
+  if (!active || active === document.body || active.closest("[hidden]")) {
+    const heading = $(`#screen-${screen}`).querySelector("h1, h2");
+    if (heading) {
+      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }
 }
 
 function setTopbarEnv(env) {
@@ -1996,6 +2006,8 @@ const bisectable = m => !!m.file && !m.off && m.s !== "unreadable";
 function bsShow(part) {
   for (const p of ["intro", "round", "result"]) $(`#bs-${p}`).hidden = p !== part;
   $("#bs-error").hidden = true;
+  // El botón pulsado desaparece o se desactiva: el foco va al título (teclado y lector de pantalla).
+  $("#bs-title").focus({ preventScroll: true });
 }
 
 function bsError(msg) {
