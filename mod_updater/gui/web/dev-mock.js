@@ -52,7 +52,7 @@
   let diagSeen = false;
   let bs = null;
   const bsView = () => ({ ok: true, active: !bs.done, done: bs.done, round: bs.round, left: bs.done ? 0 : Math.max(1, Math.ceil(Math.log2(Math.max(bs.suspects.length, 1))) + (bs.proven ? 0 : 1)), suspects: bs.suspects.length,
-    testing: bs.testing, result: bs.result, result_rows: bs.result.map(n => rows.find(r => r.name === n).id), problems: [] });
+    testing: bs.testing, result: bs.result, result_rows: bs.result.map(n => rows.find(r => r.name === n).id), problems: [], pair: bs.pair || null });
   const bsNext = () => {
     if (!bs.suspects.length) { bs.done = true; bs.result = []; return; }
     if (bs.suspects.length === 1 && bs.proven) { bs.done = true; bs.result = bs.suspects; bs.testing = []; return; }
@@ -100,7 +100,8 @@
         setTimeout(() => emit("progress", { phase: "read", label: "…", done: 1, total: 2 }), 50);
         setTimeout(() => emit("progress", { phase: "mr", label: "Consultando Modrinth" }), 250);
         setTimeout(() => emit("results", { kind, rows: JSON.parse(JSON.stringify(rowsK || [])), details: [], warnings: [], notices: [],
-          missing_folder: !rowsK, shader_loader: params.has("noiris") ? null : "Iris",
+          missing_folder: !rowsK && !params.has("rpfolders"), folders: params.has("rpfolders") && kind === "resourcepacks" ? 2 : 0,
+          shader_loader: params.has("noiris") ? null : "Iris",
           env: { mods_dir: settings.mods_dir.replace(/mods$/, kind), minecraft_version: settings.minecraft_version, loader: "NeoForge", curseforge: !!keySource } }), 500);
         return true;
       }
@@ -264,7 +265,7 @@
       return { ok: true, target, loader: "NeoForge", current: "1.21.1", total: 5, ready_count: 3, install_mods: 4, install_libs: 1,
         no_curseforge: false, delta: null, last_date: null,
         ready: [{ name: "Create" }, { name: "Just Enough Items (JEI)" }, { name: "Sodium", beta: true }],
-        missing: [{ name: "Mod de ejemplo", date: "2025-03-10T00:00:00Z", why: "" }],
+        missing: [{ name: "Mod de ejemplo", date: "2025-03-10T00:00:00Z", for: "1.21.11", why: "" }],
         alternative: [{ name: "Accessories", via: "Modrinth", instead: null }, { name: "JourneyMap", via: null, instead: "Xaero's Minimap", optional: "curseforge:263420" }],
         wont_have: ["JourneyMap", "Mod de ejemplo"] };
     },
@@ -277,9 +278,10 @@
     },
     // Búsqueda por mitades de ejemplo: el culpable es Accessories (?bspending: una búsqueda a medias).
     bisect_status: async () => (bs && !bs.done ? bsView() : null),
-    bisect_start: async excluded => {
-      const names = rows.filter(r => r.file && !r.off && !excluded.includes(r.id)).map(r => r.name);
-      bs = { suspects: names, testing: [], round: 0, max: names.length > 1 ? Math.ceil(Math.log2(names.length)) + 1 : 1, proven: false, done: false, result: [] };
+    bisect_start: async (excluded, partnerOf = null) => {
+      const pair = partnerOf === null ? null : rows.find(r => r.id === partnerOf).name;  // con qué choca (se queda activo)
+      const names = rows.filter(r => r.file && !r.off && !excluded.includes(r.id) && r.name !== pair).map(r => r.name);
+      bs = { suspects: names, testing: [], round: 0, max: names.length > 1 ? Math.ceil(Math.log2(names.length)) + 1 : 1, proven: false, done: false, result: [], pair };
       bsNext(); return bsView();
     },
     bisect_answer: async fails => {
@@ -331,8 +333,11 @@
     ram_info: async () => params.has("lowram")
       ? { ok: true, mods: 150, total_gb: 8, tier: "heavy", range: [6, 10], cap_gb: 4, recommended_gb: 4, arg: "-Xmx4G", low_ram: true,
           current_gb: 6, profile: "NeoForge 1.21.1", warnings: ["over_cap"], sources: RAM_SOURCES }
+      : params.has("nomem")  // perfil sin -Xmx: el launcher le da 2 GB
+      ? { ok: true, mods: 127, total_gb: 32, tier: "heavy", range: [6, 10], cap_gb: 12, recommended_gb: 8, arg: "-Xmx8G", low_ram: false,
+          current_gb: 2, current_default: true, profile: "NeoForge", warnings: ["too_little"], sources: RAM_SOURCES }
       : { ok: true, mods: 92, total_gb: 16, tier: "light", range: [4, 6], cap_gb: 12, recommended_gb: 6, arg: "-Xmx6G", low_ram: false,
-          current_gb: 2, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
+          current_gb: 2, current_default: false, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
     ram_copy: async () => ({ ok: true, arg: "-Xmx6G" }),
     diag_open_folder: async () => true,
     diag_do: async aid => {

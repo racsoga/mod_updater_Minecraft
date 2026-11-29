@@ -86,3 +86,20 @@ def test_normalize_removes_only_cf_whitespace():
 def test_fingerprint_ignores_whitespace():
     assert curseforge_fingerprint(b"hello world\r\n") == curseforge_fingerprint(b"helloworld")
     assert curseforge_fingerprint(b"hello world") == murmur2(b"helloworld", 1)
+
+
+# --------------------------------------------------------------------------- por bloques (hito 12: packs grandes)
+
+def test_streamed_hashes_match_in_memory(tmp_path):
+    import os
+    import random
+    from mod_updater.murmur2 import curseforge_fingerprint
+    from mod_updater.scanner import compute_hashes, file_hashes
+    rnd = random.Random(7)
+    for size in (0, 1, 3, 4, 5, 4099, 300_000):
+        data = bytes(rnd.choice(b"ab\t\n\r xyz") for _ in range(size // 2)) + os.urandom(size - size // 2)
+        p = tmp_path / f"f{size}.zip"
+        p.write_bytes(data)
+        for chunk in (1, 3, 4, 7, 1024, 1 << 20):  # cortes en cualquier sitio, también entre espacios
+            assert file_hashes(p, chunk=chunk) == compute_hashes(data), (size, chunk)
+        assert file_hashes(p)["cf_fingerprint"] == curseforge_fingerprint(data)

@@ -4,7 +4,7 @@ Todos los cambios importantes de Mod Updater. Formato basado en [Keep a Changelo
 
 La sección de cada versión es la que se publica como notas de la Release al crear la etiqueta `vX.Y.Z`.
 
-## [0.4.0] - sin publicar
+## [0.4.0] - 2026-11-29
 
 ### Añadido
 - **Activar y desactivar mods** desde *Mis mods*: interruptor en cada fila y modo *Activar o desactivar varios*. Desactivar renombra `mod.jar` a `mod.jar.disabled` (la convención de Prism, CurseForge y Modrinth App); nunca se borra nada. Filtro *Desactivados*.
@@ -23,8 +23,9 @@ La sección de cada versión es la que se publica como notas de la Release al cr
   - Aviso en la pestaña y en *Mis mods* cuando hay un crash report nuevo. *Copiar resumen* para pegarlo en el issue del mod, sin tu usuario de Windows ni de Minecraft.
 
 - **Buscar el mod culpable por mitades** (desde *Diagnóstico*): desactiva la mitad de los sospechosos, abres Minecraft y dices si sigue fallando; repite hasta dar con él y al terminar lo deja todo como estaba. Nunca deja un mod activo sin su librería, permite descartar mods de antemano, dice cuántas vueltas quedan, más o menos, y, si se cierra la app a medias, ofrece continuar o restaurar. Si una vuelta no se puede preparar, cancela y lo deja todo como estaba. Mientras dura, no se pueden cambiar mods desde otro sitio (ni desde la CLI).
+  - Si el fallo viene de dos mods juntos, la búsqueda señala a uno y lo avisa; **Buscar con qué otro mod choca** repite la búsqueda dejándolo siempre activo para encontrar el otro.
 
-- **Pasar a otra versión de Minecraft** (en *Análisis*): elige la versión de destino y mira cuántos de tus mods existen ya para ella con tu cargador ("142 de 150 listos"), en tres grupos: *Listos*, *Faltan* (con la fecha de su última versión) y *Con alternativa* (solo en la otra web, o un mod que hace lo mismo y sí está). Las librerías aparte. Recuerda el resultado para decirte cuántos más están listos desde la última vez. *Crear perfil para esa versión* lo prepara en una carpeta nueva y descarga lo que está listo, sin tocar tu perfil actual. Usa la lista oficial de versiones que ya se consultaba en Modrinth: no se conecta a ningún sitio nuevo.
+- **Pasar a otra versión de Minecraft** (en *Análisis*): elige la versión de destino y mira cuántos de tus mods existen ya para ella con tu cargador ("142 de 150 listos"), en tres grupos: *Listos*, *Faltan* (con la fecha de su última versión y para qué versión de Minecraft es) y *Con alternativa* (solo en la otra web, o un mod que hace lo mismo y sí está). Las librerías aparte. Recuerda el resultado para decirte cuántos más están listos desde la última vez. *Crear perfil para esa versión* lo prepara en una carpeta nueva y descarga lo que está listo, sin tocar tu perfil actual. Usa la lista oficial de versiones que ya se consultaba en Modrinth: no se conecta a ningún sitio nuevo.
 
 - **Preparar el servidor** (en *Ajustes*): marca como *Servidor* el perfil de la carpeta mods de tu servidor y, desde tu perfil de cliente, compáralos: qué se copia, qué se actualiza en el servidor ("el servidor tiene la 6.0.4 y tú la 6.0.10"), qué es solo de cliente (no se copia), qué tiene lado desconocido (lo eliges tú) y qué sobra en el servidor. *Copiar al servidor* lleva tus mismos archivos (al actualizar un mod se apartan todas sus versiones del servidor: nunca quedan dos), con copia de seguridad del servidor y Deshacer desde su perfil. Avisa si algún mod necesita un NeoForge más nuevo que el del servidor. Lo que sobra en el servidor se queda (puede ser solo de servidor) y los mods solo de cliente que ya tenga se avisan; ambos se pueden quitar con una casilla. No se hace con el servidor en marcha.
 
@@ -33,12 +34,15 @@ La sección de cada versión es la que se publica como notas de la Release al cr
 - **Resource packs y shaders**: selector de **Tipo** (Mods · Resource packs · Shaders) en *Mis mods* y en *Explorar*. Se gestionan las carpetas `resourcepacks` y `shaderpacks` de la partida: se identifican por su huella como los mods, se actualizan (con copia en `mods_backup` y Deshacer), se fijan, se vuelve a una versión anterior y se instalan desde Explorar, cada tipo con su propia cesta. Los `.zip.txt` de ajustes que deja Iris y las carpetas descomprimidas no se tocan.
   - Si no tienes Iris ni Oculus, *Mis mods → Shaders* y la revisión antes de instalar un shader avisan de que no se verán, con un atajo para buscar Iris.
   - La revisión de mods no cambia al revisar packs: *Diagnóstico*, *Análisis* y *Sugerencias* siguen viendo solo los mods.
+  - Los packs grandes (p. ej. de 800 MB) se leen por partes, sin cargarlos enteros en memoria. Los packs sin comprimir se cuentan y se explica que no se pueden actualizar desde la app.
 
 - **Memoria para Minecraft** (en *Análisis*): cuánta RAM asignar según tus mods activos y la memoria de tu PC, con el argumento listo para copiar (`-Xmx6G`) y dónde pegarlo en el launcher oficial y en los demás. Dice cuánto tiene ahora el perfil del launcher oficial de esa carpeta y avisa si es poco, si deja poca memoria a Windows o si pasa de 12 GB (más no siempre es mejor). Los tramos salen de la guía de CurseForge, de los autores de Enigmatica y de la wiki de ModdedMC, citadas en el panel. Solo lee: nunca cambia `launcher_profiles.json`.
   - La tarjeta de *Diagnóstico* "Minecraft se quedó sin memoria" lleva a este panel.
+  - Lee también los perfiles del launcher de Microsoft Store (`launcher_profiles_microsoft_store.json`). Si el perfil no tiene `-Xmx`, dice cuánto le da el launcher por defecto: 2 GB hasta la 1.21.x y 4 GB desde la 26.1.
 
 ### Cambiado
 - Las notas de cada Release enlazan la **política de firma de código** (*Code signing policy*, SignPath Foundation).
+- **Accesibilidad**: al cambiar de pantalla (p. ej. tras una acción de *Diagnóstico* o en cada vuelta de la búsqueda por mitades), el foco del teclado pasa al título de la pantalla nueva en vez de perderse.
 
 ### Corregido
 - **Sugerencias** ya no quita un mod que necesita otro que vas a añadir o que se queda (p. ej. Balm si añades Waystones), ni sus dependencias indirectas. Lo explica en una frase en la revisión del plan. Lo mismo al importar una lista y quitar lo que sobra ([#12](https://github.com/racsoga/mod_updater_Minecraft/issues/12)).

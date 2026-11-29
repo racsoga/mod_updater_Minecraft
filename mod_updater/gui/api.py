@@ -526,6 +526,7 @@ class Api:
         if pack:
             self._pack_gen += 1
             extra["gen"] = self._pack_gen
+            extra["folders"] = packs_mod.unzipped(folder, kind) if folder.is_dir() else 0
         if kind == SHADERPACKS:
             extra["shader_loader"] = self._pack_loader = self._shader_loader(s)
         if pack and not folder.is_dir():  # todavía no hay carpeta: no se crea solo por revisar
@@ -634,7 +635,7 @@ class Api:
             return {"ok": False, "message": t("apply.no_scan")}
         if kind != MODS and gen is not None and gen != self._pack_gens.get(kind):
             return {"ok": False, "message": t("apply.no_scan")}  # la lista que se ve es de una revisión anterior
-        if self._bisect_active():
+        if kind == MODS and self._bisect_active():  # la búsqueda por mitades solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         rows, row_s = self._view(kind)
         chosen = [rows[i] for i in sorted(set(ids)) if 0 <= i < len(rows) and row_s[i] in ("up", "dep")]
@@ -914,7 +915,7 @@ class Api:
         """Instala el plan preparado con install_plan (misma pantalla y copia que al actualizar)."""
         if not self._install:
             return {"ok": False, "message": t("apply.nothing")}
-        if self._bisect_active():
+        if self._install_kind == MODS and self._bisect_active():  # la búsqueda solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         s = self._settings()
         if self._running(s.mods_path.parent):
@@ -1218,7 +1219,7 @@ class Api:
             return {"ok": False, "message": t("scan.err_offline") if exc.kind == "offline" else t("cl.err_network")}
         if v is None or self._is_current(r, v) or not v["url"] or not v["file"]:
             return {"ok": False, "message": t("pin.err_version")}
-        if self._bisect_active():
+        if kind == MODS and self._bisect_active():  # la búsqueda por mitades solo renombra mods
             return {"ok": False, "reason": "bisect", "message": t("bs.busy")}
         if not self._busy.acquire(blocking=False):
             return {"ok": False, "message": t("apply.busy")}
@@ -1462,7 +1463,8 @@ class Api:
         return {"ok": True, "active": not b.done, "done": b.done, "round": b.round, "left": b.rounds_left,
                 "suspects": len(b.suspects), "testing": [b.display(j) for j in b.testing],
                 "result": [b.display(j) for j in b.result], "result_rows": [rows[j] for j in b.result if j in rows],
-                "problems": [b.display(j) for j in problems or []]}
+                "problems": [b.display(j) for j in problems or []],
+                "pair": b.display(b.pair) if b.pair else None}
 
     def bisect_status(self) -> dict | None:
         """La búsqueda en curso del perfil activo (para retomarla), o None."""
@@ -1472,9 +1474,11 @@ class Api:
         self._bisect_sync_rows()  # al retomar, las filas pueden venir de una revisión hecha a mitad de vuelta
         return self._bisect_view(b)
 
-    def bisect_start(self, excluded: list) -> dict:
+    def bisect_start(self, excluded: list, partner_of=None) -> dict:
         """Empieza: guarda qué está activo y desactiva la primera mitad. `excluded`: filas
-        "seguro que no es este" (no son sospechosos, pero sí se respetan sus dependencias)."""
+        "seguro que no es este" (no son sospechosos, pero sí se respetan sus dependencias).
+        `partner_of`: fila del culpable de una búsqueda anterior para buscar con qué otro mod choca
+        (él y lo que necesita se quedan activos en todas las vueltas)."""
         if not self._results:
             return {"ok": False, "message": t("ex.need_scan")}
         s = self._settings()
@@ -1490,8 +1494,23 @@ class Api:
         active = [r for r in self._results if r.mod is not None and not r.unreadable and not r.mod.disabled]
         needs = {r.mod.enabled_name: [x.mod.enabled_name for x in active if x is not r and _needs(_current_deps(r), x)]
                  for r in active}
+        keep, pair = set(), None
+        if partner_of is not None:
+            try:
+                row = self._rows[int(partner_of)] if 0 <= int(partner_of) < len(self._rows) else None
+            except (TypeError, ValueError):
+                row = None
+            if row is None or row.mod is None or not any(row is x for x in active):
+                return {"ok": False, "message": t("bs.none")}
+            pair = row.mod.enabled_name
+            keep = {pair}
+            while True:  # y todo lo que necesita, directa o indirectamente
+                more = {d for k in keep for d in needs.get(k, [])} - keep
+                if not more:
+                    break
+                keep |= more
         b = bis.Bisect.start([r.mod.enabled_name for r in active], needs, excluded=skip,
-                             names={r.mod.enabled_name: r.name for r in active})
+                             names={r.mod.enabled_name: r.name for r in active}, keep=keep, pair=pair)
         if b.done:
             return {"ok": False, "message": t("bs.nothing")}
         if not self._busy.acquire(blocking=False):
@@ -1874,14 +1893,15 @@ class Api:
         except Exception:  # noqa: BLE001 - un archivo del launcher raro no debe romper el panel
             prof = None
         a = ram_mod.advise(ram_mod.active_mods(s.mods_path), total, prof["xmx"] if prof else None,
-                           has_profile=prof is not None)
+                           has_profile=prof is not None, default_gb=ram_mod.launcher_default_gb(s.minecraft_version))
         name = None
         if prof is not None:  # "Última versión" y "Última snapshot" no tienen nombre en el launcher
             name = prof["name"] or (t(f"ram.profile_{prof['type'].replace('-', '_')}")
                                     if prof["type"] in ("latest-release", "latest-snapshot") else prof["version"])
         return {"ok": True, "mods": a.mods, "total_gb": a.total_gb, "tier": a.tier, "range": list(a.tier_range),
                 "cap_gb": a.cap_gb, "recommended_gb": a.recommended_gb, "arg": a.arg, "low_ram": a.low_ram,
-                "current_gb": a.current_gb, "profile": name, "warnings": a.warnings,
+                "current_gb": a.current_gb, "current_default": a.current_is_default, "profile": name,
+                "warnings": a.warnings,
                 "sources": [{"name": n, "url": u} for n, u in ram_mod.SOURCES]}
 
     def ram_copy(self) -> dict:

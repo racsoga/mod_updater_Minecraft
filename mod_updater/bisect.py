@@ -12,6 +12,10 @@ está en ningún mod). El estado se guarda para poder retomar tras cerrar la app
 cancelar todo vuelve a estar como al principio.
 
 Los nombres son los de los jars activos (`x.jar`), que es lo que se renombra en disco.
+
+"Con qué otro mod choca" (hito 12): cuando el fallo viene de dos mods juntos, la búsqueda señala a uno
+(A). Se repite dejando A y lo que necesita siempre activos (`keep`); falla mientras siga activo el otro,
+así que se encuentra igual. Si sigue fallando sin ninguno de los demás, A falla por sí solo.
 """
 
 from __future__ import annotations
@@ -36,15 +40,19 @@ class Bisect:
     done: bool = False
     result: list[str] = field(default_factory=list)
     names: dict[str, str] = field(default_factory=dict)  # jar -> nombre visible
+    keep: list[str] = field(default_factory=list)  # nunca se desactivan (el culpable y sus librerías)
+    pair: str | None = None  # buscando con qué choca este jar
 
     # ------------------------------------------------------------------ ciclo
 
     @classmethod
-    def start(cls, active: list[str], needs: dict, *, excluded=(), names: dict | None = None) -> "Bisect":
+    def start(cls, active: list[str], needs: dict, *, excluded=(), names: dict | None = None,
+              keep=(), pair: str | None = None) -> "Bisect":
         active = sorted(dict.fromkeys(active))
-        suspects = [n for n in active if n not in set(excluded)]
+        keep = sorted(set(keep) & set(active))
+        suspects = [n for n in active if n not in set(excluded) and n not in set(keep)]
         b = cls(original=active, needs={k: sorted(set(v) & set(active)) for k, v in needs.items() if k in active},
-                suspects=suspects, names=dict(names or {}),
+                suspects=suspects, names=dict(names or {}), keep=keep, pair=pair,
                 max_rounds=math.ceil(math.log2(len(suspects))) + 1 if len(suspects) > 1 else 1)
         if not suspects:
             b.done = True

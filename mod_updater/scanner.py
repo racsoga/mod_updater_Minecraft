@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .i18n import t
-from .murmur2 import curseforge_fingerprint
+from .murmur2 import curseforge_fingerprint, murmur2_chunks, normalize
 
 CACHE_VERSION = 5  # 2: añade loader y mc_range; 3: requires y side; 4: optional; 5: incompatible y packages
 
@@ -73,6 +73,28 @@ def is_mod_file(name: str) -> bool:
 
 
 # --------------------------------------------------------------------------- hashes
+
+HASH_CHUNK = 8 * 1024 * 1024  # los resource packs HD pesan cientos de MB: nunca enteros en memoria
+
+
+def file_hashes(path: Path, chunk: int = HASH_CHUNK) -> dict:
+    """Lo mismo que `compute_hashes`, leyendo el archivo por trozos (dos pasadas: sha1/sha512 y la
+    longitud sin espacios; después la huella de CurseForge, que necesita esa longitud al empezar)."""
+    sha1, sha512, length = hashlib.sha1(), hashlib.sha512(), 0
+    with open(path, "rb") as f:
+        while block := f.read(chunk):
+            sha1.update(block)
+            sha512.update(block)
+            length += len(normalize(block))
+
+    def normalized():
+        with open(path, "rb") as f:
+            while block := f.read(chunk):
+                yield normalize(block)
+
+    return {"sha1": sha1.hexdigest(), "sha512": sha512.hexdigest(),
+            "cf_fingerprint": murmur2_chunks(normalized(), length, seed=1)}
+
 
 def compute_hashes(data: bytes) -> dict:
     return {
@@ -301,9 +323,8 @@ def _save_cache(cache_path: Path | None, entries: dict) -> None:
 # --------------------------------------------------------------------------- escaneo
 
 def scan_file(path: Path) -> dict:
-    """Calcula hashes y metadatos de un jar. Solo lectura."""
-    data = path.read_bytes()
-    info = compute_hashes(data)
+    """Calcula hashes y metadatos de un jar (o un pack). Solo lectura y sin cargarlo entero en memoria."""
+    info = file_hashes(path)
     try:
         with zipfile.ZipFile(path) as jar:
             info.update(read_metadata(jar))

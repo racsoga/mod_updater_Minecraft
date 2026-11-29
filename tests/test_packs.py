@@ -385,3 +385,87 @@ def test_settings_save_drops_the_explore_basket(app, game, tmp_path):
     other.mkdir(parents=True)
     a.save_setup({"mods_dir": str(other), "loader": "neoforge", "minecraft_version": "1.21.1"})
     assert a.install_start()["ok"] is False
+
+
+# --------------------------------------------------------------------------- hito 12: lo que faltaba probar
+
+URL_OLD = "https://cdn.modrinth.com/data/bsl/BSL_v10.1.2.zip"
+OLDER = b"shader mas viejo"
+
+
+def test_rollback_of_a_shader_stays_in_its_folder_with_backup_and_pin(app, game, monkeypatch):
+    a, win = app
+    older = MrVersion(id="v0", project_id="bsl", name="10.1.2", version_number="10.1.2", version_type="release",
+                      date_published="2026-10-01T00:00:00Z",
+                      files=[MrFile(url=URL_OLD, filename="BSL_v10.1.2.zip", sha1=hashlib.sha1(OLDER).hexdigest(),
+                                    sha512="", size=len(OLDER), primary=True)], game_versions=["1.21.1"])
+    newer = PackMr.project_versions
+
+    def versions(self, project_id, loader, game_version):
+        assert loader == "shader"
+        return newer(self, project_id, loader, game_version) + [older]
+
+    monkeypatch.setattr(PackMr, "project_versions", versions)
+    monkeypatch.setattr(PackMr, "__init__", lambda self, ua: setattr(self, "session", FakeSession("mr", {
+        URL: FakeResp(body=NEW), URL_OLD: FakeResp(body=OLDER)})))
+    a.start_scan("shaderpacks")
+    listed = a.versions_for(0, "shaderpacks")
+    assert [v["version"] for v in listed["versions"]] == ["10.1.4", "10.1.2"]
+    res = a.rollback(0, "v0", "shaderpacks")
+    assert res["ok"] is True
+    done = [p for e, p in win.events if e == "apply_done"][-1]
+    assert done["kind"] == "shaderpacks" and done["updated"] == 1 and done["failed"] == []
+    shaders = game / "shaderpacks"
+    assert sorted(p.name for p in shaders.iterdir()) == ["BSL_v10.1.2.zip", "BSL_v10.1.3.zip.txt"]
+    assert list((game / "mods").iterdir()) == []  # nada en mods
+    backup = list_backups(game / "mods")[-1]
+    assert (backup / "BSL_v10.1.3.zip").read_bytes() == OLD
+    pin = a._settings().pins["modrinth:bsl"]
+    assert pin["version"] == "10.1.2"  # queda fijado
+    assert a.undo_last()["ok"]  # y Deshacer lo devuelve todo, también la fijación
+    assert sorted(p.name for p in shaders.iterdir()) == ["BSL_v10.1.3.zip", "BSL_v10.1.3.zip.txt"]
+    assert "modrinth:bsl" not in (a._settings().pins or {})
+
+
+def test_interrupted_shader_update_is_restored_into_shaderpacks(app, game):
+    a, win = app
+    a.start_scan("shaderpacks")
+    a.apply([0], "shaderpacks")
+    backup = list_backups(game / "mods")[-1]
+    data = json.loads((backup / "cambios.json").read_text(encoding="utf-8"))
+    assert data["mods_dir"] == str(game / "shaderpacks")
+    data["complete"] = False  # como si la app se hubiera cerrado a mitad de la actualización
+    data["changes"][0].update(state="pending", ok=False)
+    (backup / "cambios.json").write_text(json.dumps(data), encoding="utf-8")
+    info = a.interrupted()
+    assert info is not None and info["path"] == str(backup)
+    res = a.restore_interrupted()
+    assert res["ok"] and res["restored"] == 1
+    assert sorted(p.name for p in (game / "shaderpacks").iterdir()) == ["BSL_v10.1.3.zip", "BSL_v10.1.3.zip.txt"]
+    assert (game / "shaderpacks" / "BSL_v10.1.3.zip").read_bytes() == OLD
+    assert list((game / "mods").iterdir()) == []
+    assert a.interrupted() is None
+
+
+# --------------------------------------------------------------------------- pasada de QA (hito 12)
+
+def test_unzipped_packs_are_counted_not_hidden(app, game):
+    a, win = app
+    rp = game / "resourcepacks"
+    (rp / "MiPack").mkdir(parents=True)
+    (rp / "MiPack" / "pack.mcmeta").write_text("{}")
+    (rp / "otra-carpeta").mkdir()  # sin pack.mcmeta: no es un pack
+    a.start_scan("resourcepacks")
+    assert _results(win)["folders"] == 1
+    sh = game / "shaderpacks" / "MiShader"
+    (sh / "shaders").mkdir(parents=True)
+    a.start_scan("shaderpacks")
+    assert _results(win)["folders"] == 1
+
+
+def test_a_bisect_does_not_block_pack_updates(app, game):
+    a, win = app
+    a.start_scan("shaderpacks")
+    a._bisect_active = lambda: True  # solo renombra mods: los shaders no le afectan
+    assert a.apply([0], "shaderpacks")["ok"] is True
+    assert (game / "shaderpacks" / "BSL_v10.1.4.zip").exists()

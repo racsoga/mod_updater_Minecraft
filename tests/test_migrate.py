@@ -86,7 +86,7 @@ def test_groups_ready_missing_and_alternatives():
     assert names(out["alternative"]) == ["JEI", "SoloModrinth"]
     alt = {a["name"]: a for a in out["alternative"]}
     assert alt["SoloModrinth"]["via"] == "Modrinth" and alt["JEI"]["instead"] == "EMI"
-    assert out["missing"] == [{"name": "Falta", "key": "curseforge:3", "date": "2025-03-10T00:00:00Z", "why": ""}]
+    assert out["missing"] == [{"name": "Falta", "key": "curseforge:3", "date": "2025-03-10T00:00:00Z", "for": None, "why": ""}]
     assert out["total"] == 4 and out["ready_count"] == 1
 
 
@@ -319,3 +319,28 @@ def test_api_switching_profile_forgets_the_check(tmp_path, monkeypatch):
     a.migrate_check(TARGET)
     a._reset_session()
     assert a.migrate_create([])["ok"] is False
+
+
+# --------------------------------------------------------------------------- hito 12 (notas del punto de control C)
+
+def test_newest_minecraft_version_of_a_project():
+    from mod_updater.resolver import newest_mc
+    assert newest_mc(["1.20.1", "1.21.1", "Forge", "1.21.10", "26.1-snapshot-3", "26.1", "1.21.9"]) == "26.1"
+    assert newest_mc(["1.21.9", "1.21.10"]) == "1.21.10"  # por números, no como texto
+    assert newest_mc(["NeoForge", "Client"]) is None and newest_mc([]) is None
+
+
+def test_missing_says_which_version_its_last_release_is_for_and_drops_bracket_tags():
+    falta = inst("Falta [Fabric | Forge | Quilt]", cf=3, updated="2025-03-10T00:00:00Z")
+    falta.latest_game_version = "26.1"
+    out = check([falta], target=TARGET, loader=LOADER, curseforge=FakeCf({}), modrinth=FakeMr(),
+                knowledge={"solapamientos": []})
+    m = out["missing"][0]
+    assert (m["name"], m["date"], m["for"]) == ("Falta", "2025-03-10T00:00:00Z", "26.1")
+    assert out["wont_have"] == ["Falta"]
+
+
+def test_clean_name_keeps_names_that_are_only_a_tag():
+    from mod_updater.migrate import clean_name
+    assert clean_name("Create [Forge] Addon") == "Create Addon"
+    assert clean_name("[Lib]") == "[Lib]"

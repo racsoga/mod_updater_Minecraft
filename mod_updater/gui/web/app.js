@@ -59,6 +59,16 @@ function show(screen) {
   $("#pickbar").hidden = screen !== "results" || !picking;
   for (const chip of [$("#chip-folder"), $("#chip-env")]) chip.hidden = screen === "setup" || !chip.textContent.trim();
   window.scrollTo(0, 0);
+  // Si el foco se ha quedado en la pantalla que se oculta (o en ninguna), pasa al título de la nueva:
+  // así el teclado y el lector de pantalla siguen donde está la persona.
+  const active = document.activeElement;
+  if (!active || active === document.body || active.closest("[hidden]")) {
+    const heading = $(`#screen-${screen}`).querySelector("h1, h2");
+    if (heading) {
+      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }
 }
 
 function setTopbarEnv(env) {
@@ -296,6 +306,7 @@ function showResults(data) {
   $("#kinds").innerHTML = kindButtons(KIND);
   $("#btn-pick").hidden = KIND !== "mods";
   $("#q").placeholder = tk("ui.search");
+  $("#filters").setAttribute("aria-label", tk("ui.filter_label"));
   $("#q").previousElementSibling.previousElementSibling.textContent = tk("ui.search");  // etiqueta para lectores de pantalla
   checkDiagNew();
   checkBisectPending();
@@ -308,7 +319,9 @@ function showResults(data) {
   // Shaders sin Iris ni Oculus: no se verían. Se avisa con un atajo para buscar el cargador.
   const noLoader = kind === "shaderpacks" && !data.shader_loader
     ? `<li class="bad"><span>${esc(t("sh.no_loader"))} <button class="linkbtn" type="button" data-find-loader>${esc(t("sh.find_loader"))}</button></span></li>` : "";
-  $("#notices").innerHTML = noLoader + (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
+  // Packs sin comprimir: se cargan, pero no se pueden gestionar (si no hay ningún .zip, lo dice el titular).
+  const folders = data.folders && data.rows.length ? `<li>${esc(t(`${kind}.folders`, { count: data.folders }))}</li>` : "";
+  $("#notices").innerHTML = noLoader + folders + (data.warnings || []).map(n => `<li class="bad">${esc(n)}</li>`).join("")
     + data.notices.map(n => `<li>${esc(n)}</li>`).join("");
   // Detalles: avisos que no requieren nada de ti.
   $("#details").hidden = !data.details.length;
@@ -397,6 +410,8 @@ function render() {
     || (ds.toggle && `[data-toggle="${ds.toggle}"]`) || (ds.pick && `[data-pick="${ds.pick}"]`)
     || ("ok" in ds && "[data-ok]") || ("all" in ds && "[data-all]") || ("clear" in ds && "#q") || null;
 
+  $("#toolbar").hidden = !MODS.length;  // sin nada que filtrar ni buscar
+  $("#list").hidden = KIND !== "mods" && !MODS.length;  // packs vacíos: lo dicen el título y el botón de abajo
   if (filter === "off" && !MODS.some(m => m.off)) filter = "all";  // ya no queda ninguno desactivado
   if (filter === "pin" && !MODS.some(m => m.s === "pin")) filter = "all";
   $("#filters").innerHTML = FILTERS.map(f => {
@@ -508,13 +523,21 @@ function summary() {
   const ups = MODS.filter(m => m.s === "up"), deps = MODS.filter(m => m.s === "dep");
   const okN = MODS.filter(m => m.s === "ok").length, attN = MODS.filter(isAttention).length;
 
+  $("#btn-ex-kind").hidden = true;
   if (!MODS.length) {  // carpeta sin mods (o sin packs; o todavía sin carpeta de packs)
-    const missing = CUR && CUR.missing_folder;
-    $("#headline").textContent = tk(missing ? "ui.head_missing" : "ui.head_empty");
-    $("#deck").textContent = tk(missing ? "ui.deck_missing" : "ui.deck_empty");
+    const missing = CUR && CUR.missing_folder, folders = (CUR && CUR.folders) || 0;
+    $("#headline").textContent = folders ? tk("ui.head_only_folders") : tk(missing ? "ui.head_missing" : "ui.head_empty");
+    $("#deck").textContent = folders ? t(`${KIND}.folders`, { count: folders }) : tk(missing ? "ui.deck_missing" : "ui.deck_empty");
     $("#go").hidden = true;
-    $("#btn-recheck").hidden = false;
-    $("#summary").innerHTML = `<span class="count">${esc(tk(missing ? "ui.head_missing" : "ui.head_empty"))}</span>`;
+    if (KIND === "mods") {
+      $("#btn-recheck").hidden = false;
+      $("#summary").innerHTML = `<span class="count">${esc(tk("ui.head_empty"))}</span>`;
+    } else {  // packs: el título ya lo dice arriba; lo útil es ir a buscar alguno
+      $("#btn-recheck").hidden = true;
+      $("#summary").innerHTML = "";
+      $("#btn-ex-kind").textContent = tk("ex.title");
+      $("#btn-ex-kind").hidden = false;
+    }
     return;
   }
   let head;
@@ -613,7 +636,7 @@ function showDone(r) {
   $("#btn-undo").disabled = false;
   $("#undo-help").textContent = "";
   $("#done-failed").hidden = !r.failed.length;
-  $("#done-failed-title").textContent = t("ui.done_failed", { count: r.failed.length });
+  $("#done-failed-title").textContent = tk("ui.done_failed", { count: r.failed.length }, kind);
   $("#done-failed-list").innerHTML = r.failed.map(f => `<li><b>${esc(f.name)}</b>: ${esc(f.message)}</li>`).join("");
   if (!r.created) {  // la revisión de ese tipo ya no vale (salvo si se llenó otro perfil)
     VIEWS[kind] = null;
@@ -826,7 +849,7 @@ document.addEventListener("keydown", e => {
   if (document.body.classList.contains("drawer-open")) return;  // con un panel abierto, sus teclas mandan
   if ($("#screen-results").hidden) return;
   if (e.key === "/" && !["INPUT", "SELECT"].includes(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("#go").disabled) $("#go").click();
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !$("#go").disabled && !$("#go").hidden) $("#go").click();
 });
 
 function selectTab(name) {
@@ -1516,9 +1539,10 @@ function renderRam(r) {
   const warn = text => `<p class="ex-note warn">${esc(text)}</p>`;
   let current = "";
   if (r.profile === null) current = `<p class="ex-note">${esc(t("ram.current_none"))}</p>`;
-  else if (r.current_gb === null) {
-    current = `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile }))}</p>`;
-    if (r.warnings.includes("no_setting")) current += warn(t("ram.w_no_setting", { arg: r.arg }));
+  else if (r.current_default) {  // sin -Xmx: lo que le da el launcher
+    current = r.warnings.includes("too_little")
+      ? warn(t("ram.w_default_low", { name: r.profile, gb: fmtGb(r.current_gb), rec: fmtGb(r.recommended_gb) }))
+      : `<p class="ex-note">${esc(t("ram.current_default", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
   }
   else {
     current = `<p class="ex-note">${esc(t("ram.current", { name: r.profile, gb: fmtGb(r.current_gb) }))}</p>`;
@@ -1532,7 +1556,7 @@ function renderRam(r) {
     ${r.low_ram ? warn(t(r.tier === "vanilla" ? "ram.low_ram_vanilla" : "ram.low_ram", { low: r.range[0] })) : ""}
     ${current}
     <h4 class="ex-h">${esc(t("ram.where_title"))}</h4>
-    <ol class="ram-steps"><li>${esc(t(r.current_gb === null ? "ram.step_official_add" : "ram.step_official", { arg: r.arg }))}</li>
+    <ol class="ram-steps"><li>${esc(t(r.current_gb === null || r.current_default ? "ram.step_official_add" : "ram.step_official", { arg: r.arg }))}</li>
       <li>${esc(t("ram.step_others", { gb: fmtGb(r.recommended_gb), mb: Math.round(r.recommended_gb * 1024) }))}</li></ol>
     <p class="an-hint">${esc(t("ram.more_not_better"))}</p>
     <p class="an-hint">${esc(t("ram.sources"))} ${sources}</p>`;
@@ -1576,7 +1600,9 @@ async function migrateCheck() {
   const col = (title, items, empty) => `<div class="mg-col"><h4>${esc(title)}</h4>${items.length
     ? `<ul class="an-list">${items.join("")}</ul>` : `<p class="an-hint">${esc(empty)}</p>`}</div>`;
   const beta = m => (m.beta ? t("mg.beta_only") : "");
-  const missingNote = m => [m.why, m.date ? t("mg.last_version", { date: fmtMonth(m.date) }) : ""].filter(Boolean).join(" · ");
+  const lastRelease = m => (!m.date ? ""  // y para qué versión es: si no, parece que el mod está al día
+    : m.for ? t("mg.last_version_for", { date: fmtMonth(m.date), version: m.for }) : t("mg.last_version", { date: fmtMonth(m.date) }));
+  const missingNote = m => [m.why, lastRelease(m)].filter(Boolean).join(" · ");
   // Otro mod que hace lo mismo: opcional, sin marcar. El mismo mod en la otra web: entra solo.
   const altItem = m => m.instead
     ? `<li><label class="toggle"><input type="checkbox" data-mg-opt="${esc(m.optional)}"><span class="an-name">${esc(m.name)}<span class="an-note">${esc(t("mg.instead", { name: m.instead }))}</span></span></label></li>`
@@ -1756,6 +1782,7 @@ function wire() {
   $("#btn-rescan").addEventListener("click", startScan);
   $("#btn-retry").addEventListener("click", startScan);
   $("#btn-recheck").addEventListener("click", startScan);
+  $("#btn-ex-kind").addEventListener("click", () => { exSetKind(KIND, false); openTab("explore"); });
   $("#btn-cancel-settings").addEventListener("click", leaveSettings);
   $("#btn-save").addEventListener("click", () => saveSetup(true));
   $("#btn-nokey").addEventListener("click", () => saveSetup(false));
@@ -1979,6 +2006,8 @@ const bisectable = m => !!m.file && !m.off && m.s !== "unreadable";
 function bsShow(part) {
   for (const p of ["intro", "round", "result"]) $(`#bs-${p}`).hidden = p !== part;
   $("#bs-error").hidden = true;
+  // El botón pulsado desaparece o se desactiva: el foco va al título (teclado y lector de pantalla).
+  $("#bs-title").focus({ preventScroll: true });
 }
 
 function bsError(msg) {
@@ -2021,14 +2050,22 @@ function renderBisect(st) {
     $("#bs-kicker").hidden = true;
     bsShow("result");
     const one = st.result.length === 1;
-    $("#bs-title").textContent = !st.result.length ? t("bs.result_none") : one ? t("bs.result_one", { name: st.result[0] })
-      : t("bs.result_group", { names: joinList(st.result) });
+    if (st.pair) {  // "con qué otro mod choca"
+      $("#bs-title").textContent = !st.result.length ? t("bs.pair_none", { name: st.pair })
+        : one ? t("bs.pair_found", { name: st.pair, other: st.result[0] }) : t("bs.pair_group", { name: st.pair, names: joinList(st.result) });
+    } else {
+      $("#bs-title").textContent = !st.result.length ? t("bs.result_none") : one ? t("bs.result_one", { name: st.result[0] })
+        : t("bs.result_group", { names: joinList(st.result) });
+    }
+    const noneDeck = st.pair ? t("bs.pair_none_deck", { name: st.pair }) : t("bs.result_none_deck");
     $("#bs-deck").textContent = st.problems.length ? t("bs.restore_failed", { names: joinList(st.problems) })
-      : st.result.length ? t("bs.restored") : `${t("bs.result_none_deck")} ${t("bs.restored")}`;
+      : st.result.length ? t("bs.restored") : `${noneDeck} ${t("bs.restored")}`;
     // Puede que el fallo sea una combinación con otro mod: la búsqueda señala a uno de los dos.
-    $("#bs-combo").hidden = !st.result.length;
+    $("#bs-combo").hidden = !st.result.length || !!st.pair;
     const acts = [];
     if (st.result_rows.length) acts.push(`<button class="btn-primary" type="button" id="bs-disable">${esc(t("dg.act_disable", { names: joinList(st.result) }))}</button>`);
+    if (one && !st.pair && st.result_rows.length)
+      acts.push(`<button class="btn-secondary" type="button" id="bs-pair">${esc(t("bs.pair_btn"))}</button>`);
     if (one && st.result_rows.length && modRows()[st.result_rows[0]] && modRows()[st.result_rows[0]].vers)
       acts.push(`<button class="btn-secondary" type="button" id="bs-versions">${esc(t("bs.versions", { name: st.result[0] }))}</button>`);
     acts.push(`<button class="btn-secondary" type="button" id="bs-done">${esc(t("bs.back"))}</button>`);
@@ -2039,15 +2076,24 @@ function renderBisect(st) {
       startScan("mods");
     });
     $("#bs-versions")?.addEventListener("click", e => openChangelog(st.result_rows[0], e.currentTarget, "mods"));
+    $("#bs-pair")?.addEventListener("click", async e => {
+      e.currentTarget.disabled = true;
+      const res = await api().bisect_start([], st.result_rows[0]);
+      if (!res.ok) { e.currentTarget.disabled = false; bsError(res.message || ""); return; }
+      renderBisect(res);
+    });
     $("#bs-done").addEventListener("click", openDiag);
     return;
   }
   $("#bs-kicker").hidden = false;
   $("#bs-combo").hidden = true;
-  $("#bs-kicker").textContent = t("bs.round", { round: st.round, total: st.round - 1 + st.left });
+  const total = st.round - 1 + st.left;
+  $("#bs-kicker").textContent = st.pair ? t("bs.pair_round", { name: st.pair, round: st.round, total })
+    : t("bs.round", { round: st.round, total });
   $("#bs-title").textContent = t("bs.round_title");
   // Primera vuelta: "Buscamos entre N sospechosos"; después, "Quedan N".
-  $("#bs-deck").textContent = t(st.round === 1 ? "bs.round_deck_first" : "bs.round_deck", { count: st.testing.length, suspects: st.suspects });
+  $("#bs-deck").textContent = t(st.round === 1 ? "bs.round_deck_first" : "bs.round_deck", { count: st.testing.length, suspects: st.suspects })
+    + (st.pair ? ` ${t("bs.pair_keep", { name: st.pair })}` : "");
   $("#bs-off-summary").textContent = t("bs.off_list", { count: st.testing.length });
   $("#bs-off-list").innerHTML = st.testing.map(n => `<li>${esc(n)}</li>`).join("");
   bsShow("round");

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 from . import modlist as modlist_mod
@@ -187,14 +188,18 @@ def preview_import(path: Path, game_dir: Path) -> dict:
     """Qué archivos de configuración se sobrescribirían y cuáles son nuevos."""
     _, entries = read_zip(path)
     overwrite, new = [], []
-    with zipfile.ZipFile(path) as z:
-        for rel in entries:
-            target = Path(game_dir) / rel
-            if target.is_file():
-                if target.stat().st_size != z.getinfo(rel).file_size or target.read_bytes() != z.read(rel):
-                    overwrite.append(rel)
-            else:
-                new.append(rel)
+    try:
+        with zipfile.ZipFile(path) as z:
+            for rel in entries:
+                data = z.read(rel)  # se leen todos: un archivo dañado se detecta aquí, antes de importar
+                target = Path(game_dir) / rel
+                if target.is_file():
+                    if target.stat().st_size != len(data) or target.read_bytes() != data:
+                        overwrite.append(rel)
+                else:
+                    new.append(rel)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise ConfigPackError("zip") from exc
     return {"overwrite": overwrite, "new": new, "total": len(entries)}
 
 
@@ -224,12 +229,15 @@ def import_config(path: Path, game_dir: Path, backup_dir: Path) -> Path | None:
                 tmp = target.with_name(target.name + ".mu-tmp")
                 tmp.write_bytes(data)
                 os.replace(tmp, target)
-    except OSError:
+    except (OSError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        # Un archivo dañado dentro del zip (CRC mal) no es OSError: también hay que deshacer.
         for target in created:  # lo nuevo fuera; lo sobrescrito vuelve a estar como antes
             target.with_name(target.name + ".mu-tmp").unlink(missing_ok=True)
             target.unlink(missing_ok=True)
         for copy, target in saved:
             target.with_name(target.name + ".mu-tmp").unlink(missing_ok=True)
             target.write_bytes(copy.read_bytes())
-        raise
+        if isinstance(exc, OSError):
+            raise
+        raise ConfigPackError("zip") from exc
     return backup_dir if saved else None

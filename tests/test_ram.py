@@ -155,10 +155,46 @@ def test_following_the_advice_on_a_low_ram_pc_gives_no_warning():
     assert ram.advise(150, 8, current_gb=3).warnings == ["too_little"]
 
 
-def test_profile_without_xmx_is_warned_when_there_are_mods():
-    assert ram.advise(120, 16, current_gb=None, has_profile=True).warnings == ["no_setting"]
-    assert ram.advise(0, 16, current_gb=None, has_profile=True).warnings == []  # vanilla: el valor por defecto vale
-    assert ram.advise(120, 16, current_gb=None, has_profile=False).warnings == []  # sin perfil no se sabe
+def test_profile_without_xmx_uses_the_launcher_default():
+    a = ram.advise(120, 16, current_gb=None, has_profile=True, default_gb=2)
+    assert (a.current_gb, a.current_is_default, a.warnings) == (2, True, ["too_little"])
+    assert ram.advise(0, 16, None, has_profile=True, default_gb=2).warnings == []  # vanilla: 2 GB valen
+    b = ram.advise(120, 16, None, has_profile=False, default_gb=2)  # sin perfil no se sabe
+    assert (b.current_gb, b.warnings) == (None, [])
+
+
+@pytest.mark.parametrize("version, gb", [("1.21.1", 2), ("1.20.1", 2), ("1.21.11", 2), ("26.1", 4), ("26.1.2", 4),
+                                         ("26.3", 4), ("26.1-snapshot-1", 2), ("26.1-snapshot-2", 4), ("", 2)])
+def test_launcher_default_memory_by_version(version, gb):
+    assert ram.launcher_default_gb(version) == gb  # 2 GB hasta 1.21.x; 4 GB desde 26.1-snapshot-2
+
+
+def test_store_launcher_profiles_are_read_too(tmp_path):
+    d = _launcher(tmp_path, {"a": {"name": "Viejo", "lastUsed": "2026-01-01T10:00:00Z", "javaArgs": "-Xmx3G"}})
+    (d / "launcher_profiles_microsoft_store.json").write_text(json.dumps({"profiles": {
+        "b": {"name": "Store", "lastUsed": "2026-11-27T10:00:00Z", "javaArgs": "-Xmx7G"}}}))
+    assert ram.launcher_profile(d, d)["name"] == "Store"  # el launcher usado más recientemente
+    (d / "launcher_profiles.json").write_text(json.dumps({"profiles": {
+        "a": {"name": "Nuevo", "lastUsed": "2026-11-28T10:00:00Z", "javaArgs": "-Xmx5G"}}}))
+    assert ram.launcher_profile(d, d)["name"] == "Nuevo"
+    (d / "launcher_profiles.json").unlink()  # solo el de Store
+    assert ram.launcher_profile(d, d)["xmx"] == 7
+    (d / "launcher_profiles_microsoft_store.json").unlink()
+    assert ram.launcher_profile(d, d) is None
+
+
+def test_store_file_missing_or_broken_does_not_fail(tmp_path):
+    d = _launcher(tmp_path, {"a": {"name": "Normal", "javaArgs": "-Xmx4G"}})
+    assert ram.launcher_profile(d, d)["name"] == "Normal"  # sin _microsoft_store
+    (d / "launcher_profiles_microsoft_store.json").write_text("{roto")
+    assert ram.launcher_profile(d, d)["name"] == "Normal"
+
+
+def test_api_profile_without_xmx_reports_the_default(app):
+    a, game = app
+    (game / "launcher_profiles.json").write_text(json.dumps({"profiles": {"x": {"name": "NeoForge", "lastVersionId": "neoforge-21.1.1"}}}))
+    r = a.ram_info()
+    assert (r["current_gb"], r["current_default"], r["warnings"]) == (2, True, ["too_little"])  # perfil 1.21.1
 
 
 def test_profile_of_the_configured_loader_wins_over_the_last_used_vanilla(tmp_path):

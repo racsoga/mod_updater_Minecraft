@@ -297,3 +297,57 @@ def test_api_update_install_and_toggles_are_refused_during_a_search(tmp_path):
     assert a.mods_set_enabled(off[:1], True)["reason"] == "bisect"  # interruptor de uno desactivado por la búsqueda
     assert a.mods_set_enabled(on + off, False, "with")["reason"] == "bisect"  # "Activar o desactivar varios"
     assert files(d) == before
+
+
+# --------------------------------------------------------------------------- hito 12: con qué otro mod choca
+
+def run_pair(names, a, partner, needs=None):
+    """Falla solo si A y su pareja están activos a la vez. A (y lo que necesita) nunca se desactiva."""
+    keep = {a, *(needs or {}).get(a, [])}
+    b = Bisect.start(names, needs or {}, keep=keep, pair=a)
+    rounds = 0
+    while not b.done:
+        rounds += 1
+        assert rounds <= 20
+        assert not (set(b.testing) & keep), b.testing
+        active = set(names) - set(b.testing)
+        b.answer(fails=a in active and (partner is None or partner in active))
+    return b
+
+
+@pytest.mark.parametrize("n", [2, 7, 40])
+def test_finds_which_mod_the_culprit_clashes_with(n):
+    names = [f"m{i:02}.jar" for i in range(n)]
+    for partner in {names[1], names[-1]}:
+        b = run_pair(names, names[0], partner)
+        assert b.result == [partner] and b.pair == names[0]
+
+
+def test_culprit_that_fails_on_its_own_gives_no_partner():
+    names = [f"m{i}.jar" for i in range(8)]
+    b = run_pair(names, "m3.jar", None)  # falla con A aunque se desactiven todos los demás
+    assert b.done and b.result == []
+
+
+def test_culprits_libraries_stay_active():
+    names = ["lib.jar", "a.jar", "x.jar", "y.jar", "z.jar"]
+    b = run_pair(names, "a.jar", "y.jar", needs={"a.jar": ["lib.jar"]})
+    assert b.result == ["y.jar"]
+    assert "lib.jar" not in Bisect.start(names, {"a.jar": ["lib.jar"]}, keep={"a.jar", "lib.jar"}, pair="a.jar").suspects
+
+
+def test_api_partner_search_from_the_result(tmp_path):
+    a, d = make_api(tmp_path, ["lib.jar", "a.jar", "x.jar", "y.jar", "z.jar", "w.jar"], needs={"a.jar": ["lib.jar"]})
+    st = a.bisect_start([], partner_of=1)  # fila 1: a.jar, el culpable de la búsqueda anterior
+    assert st["ok"] and st["pair"] == "A"
+    while not st["done"]:
+        assert (d / "a.jar").exists() and (d / "lib.jar").exists()  # A y su librería siempre activos
+        st = a.bisect_answer((d / "a.jar").exists() and (d / "w.jar").exists())
+    assert st["result"] == ["W"] and st["pair"] == "A"
+    assert all(not f.endswith(".disabled") for f in files(d))  # todo como al empezar
+
+
+def test_api_partner_search_needs_an_active_row(tmp_path):
+    a, d = make_api(tmp_path, ["a.jar", "b.jar"])
+    assert a.bisect_start([], partner_of=9)["ok"] is False
+    assert a.bisect_status() is None
