@@ -214,12 +214,13 @@
   <!-- ============================================ Diagnóstico -->
   <section class="screen" id="screen-diag" hidden>
     <div class="lede" aria-live="polite">
-      <h2 id="dg-title"></h2>
+      <h2 id="dg-title" tabindex="-1"></h2>
       <p id="dg-deck"></p>
     </div>
     <div class="dg-source" id="dg-source" hidden>
       <label class="sr-only" for="dg-report" data-i18n="dg.report_label"></label>
       <select class="select" id="dg-report"></select>
+      <button class="btn-small" type="button" id="dg-recheck" data-i18n="dg.recheck"></button>
       <span class="dg-meta" id="dg-meta"></span>
       <button class="btn-small" type="button" id="dg-open-folder" data-i18n="dg.open_folder"></button>
     </div>

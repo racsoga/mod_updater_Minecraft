@@ -244,6 +244,7 @@ async function startScan(kind) {
   $(".step-cf").textContent = state.has_key && state.settings.use_curseforge ? t("ui.step_cf") : t("ui.step_cf_skipped");
   show("scan");
   if (!(await api().start_scan(KIND))) {  // otra tarea en marcha (p. ej. Explorar revisando packs)
+    DG.back = false;
     $("#scan-error-text").textContent = t("scan.busy");
     $("#scan-error").hidden = false;
     $("#scan-label").textContent = t("ui.scan_unfinished");
@@ -674,13 +675,23 @@ window.onBackend = (event, payload) => {
   else if (event === "apply_wait") $("#apply-label").textContent = payload.label;
   else if (event === "apply_done") showDone(payload);
   else if (event === "progress") onProgress(payload);
-  else if (event === "results") { setProgress(100); showResults(payload); }
+  else if (event === "results") { setProgress(100); onResults(payload); }
   else if (event === "error") {
+    DG.back = false;  // la revisión no acabó: se queda en su pantalla con el error
     $("#scan-error-text").textContent = payload.message;
     $("#scan-error").hidden = false;
     $("#scan-label").textContent = t("ui.scan_unfinished");
   }
 };
+
+function onResults(payload) {
+  const mods = (payload.kind || "mods") === "mods";
+  // Revisión pedida por una acción de Diagnóstico: solo se vuelve si la persona sigue esperándola.
+  const back = mods && DG.back && !$("#screen-scan").hidden;
+  if (mods) DG.back = false;
+  showResults(payload);
+  if (back) recheckDiag();
+}
 
 document.addEventListener("click", async e => {
   const el = e.target;
@@ -1904,7 +1915,7 @@ function wireRecover() {
 
 /* ================================================================ diagnóstico */
 
-let DG = { reports: [], current: null, seq: 0 };
+let DG = { reports: [], current: null, seq: 0, back: false };  // back: volver aquí al acabar la revisión
 
 // Aviso de crash report nuevo: punto en la pestaña y aviso en Mis mods (con enlace a Diagnóstico).
 async function checkDiagNew() {
@@ -1924,27 +1935,43 @@ function formatDateTime(iso) {
   return d.toLocaleString(document.documentElement.lang || undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-async function openDiag() {
+// keep: nombre del informe que se estaba viendo («Volver a revisar»); focus: el título al acabar.
+async function openDiag(opts = {}) {
   show("diag");
   $("#tab-diag-dot").hidden = true;
   $("#dg-new-notice")?.remove();
-  const res = await api().diag_reports();
+  const res = await api().diag_reports(typeof opts.keep === "string" ? opts.keep : null);
   DG.reports = res.reports || [];
   const pending = await api().bisect_status();
   $("#dg-bisect-resume").hidden = !(pending && pending.active);
   const empty = !DG.reports.length;
-  $("#dg-source").hidden = empty;
+  // Sin informes queda solo «Volver a revisar»: un crash nuevo aparece sin salir de la pestaña.
+  $("#dg-source").hidden = false;
+  for (const id of ["#dg-report", "#dg-meta", "#dg-open-folder"]) $(id).hidden = empty;
   $("#dg-foot").hidden = empty;
   $("#dg-need-scan").hidden = empty || res.scanned;
   $("#dg-unclear").hidden = empty;
   if (empty) {
+    DG.current = null;
     $("#dg-title").textContent = t("dg.empty_title");
     $("#dg-deck").textContent = t("dg.empty_deck");
+    $("#dg-meta").textContent = "";
     $("#dg-list").innerHTML = "";
-    return;
+  } else {
+    $("#dg-report").innerHTML = DG.reports.map((r, i) => `<option value="${r.id}">${esc(reportLabel(r, i === 0))}</option>`).join("");
+    const sel = DG.reports.some(r => r.id === res.selected) ? res.selected : DG.reports[0].id;
+    $("#dg-report").value = String(sel);
+    await runDiag(sel);
   }
-  $("#dg-report").innerHTML = DG.reports.map((r, i) => `<option value="${r.id}">${esc(reportLabel(r, i === 0))}</option>`).join("");
-  runDiag(DG.reports[0].id);
+  if (opts.focus && !$("#screen-diag").hidden) $("#dg-title").focus({ preventScroll: true });
+}
+
+// «Volver a revisar»: vuelve a leer la lista y analiza otra vez el informe elegido (o el nuevo, si hay).
+async function recheckDiag() {
+  const cur = DG.reports.find(r => r.id === DG.current);
+  const btn = $("#dg-recheck");
+  btn.disabled = true;
+  try { await openDiag({ keep: cur ? cur.name : null, focus: true }); } finally { btn.disabled = false; }
 }
 
 function reportLabel(r, latest) {
@@ -1994,7 +2021,9 @@ async function diagAction(btn) {
     return;
   }
   if (res.rows && res.rows.length && res.total !== undefined) { startApplyRows(res.rows); return; }
-  // Activar/desactivar: hecho al momento. Se vuelve a revisar para que Mis mods lo refleje.
+  // Activar/desactivar: hecho al momento. Se vuelve a revisar para que Mis mods lo refleje y,
+  // al acabar, se vuelve aquí y se analiza otra vez el mismo informe con la revisión nueva.
+  DG.back = true;
   startScan("mods");
 }
 
@@ -2227,6 +2256,7 @@ function wireDiag() {
   $("#sv-compare").addEventListener("click", serverCompare);
   $("#mg-check").addEventListener("click", migrateCheck);
   $("#dg-report").addEventListener("change", e => runDiag(Number(e.target.value)));
+  $("#dg-recheck").addEventListener("click", recheckDiag);
   $("#dg-list").addEventListener("click", e => { const b = e.target.closest("[data-dg]"); if (b) diagAction(b); });
   $("#dg-open-folder").addEventListener("click", () => api().diag_open_folder());
   $("#dg-scan").addEventListener("click", startScan);

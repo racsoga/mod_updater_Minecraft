@@ -302,6 +302,7 @@
   "dg.kind_log": "log of the last session",
   "dg.latest": "(latest)",
   "dg.open_folder": "Open the reports folder",
+  "dg.recheck": "Check again",
   "dg.loading": "Reading the report…",
   "dg.need_scan": "Check your mods to see the one-click actions.",
   "dg.evidence_label": "Report lines that show it",

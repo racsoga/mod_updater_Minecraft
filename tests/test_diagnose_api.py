@@ -75,6 +75,55 @@ def test_reports_list_and_new_report_notice(tmp_path, monkeypatch):
     assert a.diag_new()["new"] is True
 
 
+def _set_mtime(p, ts):
+    os.utime(p, (ts, ts))
+
+
+def test_recheck_keeps_the_selected_report(tmp_path, monkeypatch):
+    # «Volver a revisar»: los id son posiciones; el informe elegido se busca por su nombre.
+    a, d = make_api(tmp_path, monkeypatch, reports=("fml_sodium.txt", "client_mixin.txt"))
+    crash = d.parent / "crash-reports"
+    names = sorted(p.name for p in crash.iterdir())
+    for i, n in enumerate(names):
+        _set_mtime(crash / n, 1_700_000_000 + i * 60)
+    first = a.diag_reports()
+    assert first["selected"] == 0  # sin nada elegido: el más reciente
+    older = first["reports"][1]
+    again = a.diag_reports(older["name"])
+    assert again["selected"] == older["id"]
+    assert again["reports"][again["selected"]]["name"] == older["name"]
+    assert a.diag_reports("ya-no-existe.txt")["selected"] == 0
+
+
+def test_recheck_moves_to_a_new_report(tmp_path, monkeypatch):
+    a, d = make_api(tmp_path, monkeypatch, reports=("fml_sodium.txt",))
+    logs = d.parent / "logs"
+    logs.mkdir()
+    shutil.copy(FIX / "inventado_limpio.log", logs / "latest.log")
+    old = a.diag_reports()["reports"][0]["name"]
+    newer = d.parent / "crash-reports" / "crash-2026-11-29_19.00.00-client.txt"
+    shutil.copy(FIX / "client_mixin.txt", newer)
+    _set_mtime(newer, os.path.getmtime(d.parent / "crash-reports" / old) + 60)
+    out = a.diag_reports(old)
+    assert out["reports"][out["selected"]]["name"] == newer.name  # el crash nuevo, aunque se pidiera el otro
+    # latest.log reescrito no cuenta como informe nuevo: se queda el elegido.
+    _set_mtime(logs / "latest.log", os.path.getmtime(newer) + 60)
+    out = a.diag_reports(old)
+    assert out["reports"][out["selected"]]["name"] == old
+
+
+def test_recheck_after_toggle_uses_the_new_scan(tmp_path, monkeypatch):
+    # Tras desactivar desde Diagnóstico se vuelve a revisar y a analizar el mismo informe.
+    a, d = make_api(tmp_path, monkeypatch, mods=SODIUM_MODS)
+    a.diag_run(a.diag_reports()["reports"][0]["id"])
+    a._diag_cards[5] = ("viejo", [], set())
+    out = a.diag_reports(a._diag_reports[0]["name"])
+    assert a._diag_cards == {}  # las tarjetas de antes (otras posiciones) ya no valen para Copiar
+    a._results, a._rows, a._row_s = [], [], []  # la revisión nueva ya no tiene Embeddium ni Iris
+    again = a.diag_run(out["selected"])
+    assert again["ok"] and not any(x["actions"] for x in again["cards"])
+
+
 def test_run_real_case_gives_one_swap_card(tmp_path, monkeypatch):
     a, d = make_api(tmp_path, monkeypatch, mods=SODIUM_MODS)
     rid = a.diag_reports()["reports"][0]["id"]

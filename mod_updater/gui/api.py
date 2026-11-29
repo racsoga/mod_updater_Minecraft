@@ -1265,15 +1265,25 @@ class Api:
                 "date": datetime.fromtimestamp(newest).isoformat(timespec="minutes") if newest else None}
 
     @_never_hang
-    def diag_reports(self) -> dict:
-        """Informes de la partida del perfil activo (y los marca como vistos)."""
+    def diag_reports(self, keep: str | None = None) -> dict:
+        """Informes de la partida del perfil activo (y los marca como vistos).
+
+        `selected`: el que hay que analizar. Si desde la última vez ha aparecido un crash report
+        nuevo, ese; si no, el llamado `keep` («Volver a revisar» con otro elegido); si no, el más
+        reciente. Los id son posiciones y cambian al aparecer informes: por eso se busca por nombre."""
         s = self._settings()
+        before = {r["name"] for r in self._diag_reports}
         self._diag_reports = diag.list_reports(self._game_dir(s))
+        self._diag_cards = {}  # guardadas por posición: con la lista nueva apuntarían a otro informe
+        self._diag_actions = {}
+        names = [r["name"] for r in self._diag_reports]
+        fresh = [i for i, r in enumerate(self._diag_reports) if before and r["kind"] != "log" and r["name"] not in before]
+        selected = fresh[0] if fresh else names.index(keep) if keep in names else 0
         newest = max((r["mtime"] for r in self._diag_reports if r["kind"] != "log"), default=0)
         if newest > (s.diag_seen or 0):
             s.diag_seen = newest
             save_settings(s, self._settings_file)
-        return {"ok": True, "scanned": bool(self._results), "reports": [
+        return {"ok": True, "scanned": bool(self._results), "selected": selected, "reports": [
             {"id": i, "name": r["name"], "kind": r["kind"],
              "date": datetime.fromtimestamp(r["mtime"]).isoformat(timespec="minutes")}
             for i, r in enumerate(self._diag_reports)]}
