@@ -1331,14 +1331,17 @@ class Api:
             out_cards.append({"kind": c.kind, "kicker": c.kicker, "title": c.title, "why": c.why, "note": c.note,
                               "evidence": [diag.anonymize(e, players=players) for e in c.evidence], "actions": acts})
         load = {"missing", "version", "platform", "incompatible", "duplicate", "wrong_loader"}
+        live = [c for c in cards if c.kind != "resolved"]  # lo que ya no pasa no cuenta para el título
         if not cards:
             head, deck = t("dg.h_none_found"), t("dg.d_none_found")
-        elif rep_["kind"] == "fml" or all(c.kind in load for c in cards):
-            head, deck = t("dg.h_load", count=len(cards)), t("dg.d_load")
-        elif cards[0].kind in ("mixin", "suspect"):
-            head, deck = t("dg.t_suspect", name=cards[0].subject), t("dg.d_game")
+        elif not live:
+            head, deck = t("dg.h_resolved"), t("dg.d_resolved")
+        elif rep_["kind"] == "fml" or all(c.kind in load for c in live):
+            head, deck = t("dg.h_load", count=len(live)), t("dg.d_load")
+        elif live[0].kind in ("mixin", "suspect"):
+            head, deck = t("dg.t_suspect", name=live[0].subject), t("dg.d_game")
         else:
-            head, deck = cards[0].title, t("dg.d_game")
+            head, deck = live[0].title, t("dg.d_game")
         return {"ok": True, "head": head, "deck": deck, "name": rep_["name"], "cards": out_cards,
                 "scanned": bool(self._results)}
 

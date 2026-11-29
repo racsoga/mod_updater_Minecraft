@@ -311,6 +311,11 @@
         evidence: ["java.lang.OutOfMemoryError: Java heap space"],
         actions: [{ id: "a9", primary: true, type: "ram", label: fill("dg.act_ram") }] }] };
       if (id === 2) return { ok: true, head: fill("dg.h_none_found"), deck: fill("dg.d_none_found"), cards: [], scanned: true };
+      // ?resolved: el informe es de antes de cambiar los mods y lo que decía ya no pasa.
+      if (id === 1 && params.has("resolved")) return { ok: true, head: fill("dg.h_resolved"), deck: fill("dg.d_resolved"), scanned: true, cards: [{
+        kind: "resolved", kicker: fill("dg.k_resolved"), title: fill("dg.t_missing", { name: "cataclysm" }), note: "", actions: [],
+        why: fill("dg.r_gone_one", { names: "mowzies_cataclysm" }),
+        evidence: ["Mod mowzies_cataclysm requires cataclysm 2.13 or above", "Currently, cataclysm is not installed"] }] };
       if (id === 1) return { ok: true, head: one("dg.h_load", { count: 1 }), deck: fill("dg.d_load"), scanned: true, cards: [{
         kind: "missing", kicker: fill("dg.k_missing"), title: fill("dg.t_missing", { name: "Sodium" }),
         why: one("dg.w_missing", { count: 2, names: "Iris Flywheel Compat y Create Better FPS", dep: "Sodium", range: fill("dg.range_min", { version: "0.6.9" }) })

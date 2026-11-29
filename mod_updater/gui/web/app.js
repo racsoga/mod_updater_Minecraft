@@ -243,8 +243,9 @@ async function startScan(kind) {
   for (const li of document.querySelectorAll("#scan-steps li")) li.className = "";
   $(".step-cf").textContent = state.has_key && state.settings.use_curseforge ? t("ui.step_cf") : t("ui.step_cf_skipped");
   show("scan");
+  if (KIND === "mods") DG.scanning = true;  // Diagnóstico espera a esta revisión
   if (!(await api().start_scan(KIND))) {  // otra tarea en marcha (p. ej. Explorar revisando packs)
-    DG.back = false;
+    if (KIND === "mods") DG.scanning = false;
     $("#scan-error-text").textContent = t("scan.busy");
     $("#scan-error").hidden = false;
     $("#scan-label").textContent = t("ui.scan_unfinished");
@@ -294,7 +295,8 @@ const arrow = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 1.8 8.4
 let DATA = null, CUR = null, MODS = [], byName = {};  // DATA: revisión de mods; CUR: la que se ve
 let filter = "all", query = "", okOpen = false;
 
-function showResults(data) {
+// stay: actualizar Mis mods sin cambiar de pantalla (la persona está en otra pestaña).
+function showResults(data, stay = false) {
   const kind = data.kind || "mods";
   VIEWS[kind] = data;
   if (kind === "mods") DATA = data;
@@ -328,7 +330,7 @@ function showResults(data) {
   $("#details").hidden = !data.details.length;
   $("#details-summary").textContent = t("ui.details", { count: data.details.length });
   $("#details-list").innerHTML = data.details.map(d => `<li>${esc(d)}</li>`).join("");
-  show("results");
+  if (stay) modsScreen = "results"; else show("results");
   render();
 }
 
@@ -674,10 +676,15 @@ window.onBackend = (event, payload) => {
   if (event === "apply_progress") onApplyProgress(payload);
   else if (event === "apply_wait") $("#apply-label").textContent = payload.label;
   else if (event === "apply_done") showDone(payload);
-  else if (event === "progress") onProgress(payload);
+  else if (event === "progress") { onProgress(payload); if (DG.inline) dgStatus(payload.label); }
   else if (event === "results") { setProgress(100); onResults(payload); }
   else if (event === "error") {
-    DG.back = false;  // la revisión no acabó: se queda en su pantalla con el error
+    DG.scanning = false;
+    if (DG.inline) {  // revisión lanzada desde Diagnóstico: el error se dice allí
+      DG.inline = false;
+      dgStatus(payload.message);
+      $("#dg-recheck").disabled = false;
+    }
     $("#scan-error-text").textContent = payload.message;
     $("#scan-error").hidden = false;
     $("#scan-label").textContent = t("ui.scan_unfinished");
@@ -686,11 +693,17 @@ window.onBackend = (event, payload) => {
 
 function onResults(payload) {
   const mods = (payload.kind || "mods") === "mods";
-  // Revisión pedida por una acción de Diagnóstico: solo se vuelve si la persona sigue esperándola.
-  const back = mods && DG.back && !$("#screen-scan").hidden;
-  if (mods) DG.back = false;
-  showResults(payload);
-  if (back) recheckDiag();
+  // Si la persona está en otra pestaña (p. ej. Diagnóstico mientras acaba la revisión del
+  // arranque), Mis mods se actualiza sin sacarla de donde está.
+  const inMods = MODS_SCREENS.some(s => !$(`#screen-${s}`).hidden);
+  showResults(payload, !inMods);
+  if (!mods) return;
+  DG.scanning = false;
+  const inline = DG.inline;
+  DG.inline = false;
+  $("#dg-recheck").disabled = false;
+  // Diagnóstico depende de la revisión de mods: con la nueva, se analiza otra vez el mismo informe.
+  if (!$("#screen-diag").hidden) refreshDiag(inline);
 }
 
 document.addEventListener("click", async e => {
@@ -1915,7 +1928,7 @@ function wireRecover() {
 
 /* ================================================================ diagnóstico */
 
-let DG = { reports: [], current: null, seq: 0, back: false };  // back: volver aquí al acabar la revisión
+let DG = { reports: [], current: null, seq: 0, scanning: false, inline: false };  // scanning: revisión de mods en marcha; inline: pedida desde Diagnóstico
 
 // Aviso de crash report nuevo: punto en la pestaña y aviso en Mis mods (con enlace a Diagnóstico).
 async function checkDiagNew() {
@@ -1949,8 +1962,10 @@ async function openDiag(opts = {}) {
   $("#dg-source").hidden = false;
   for (const id of ["#dg-report", "#dg-meta", "#dg-open-folder"]) $(id).hidden = empty;
   $("#dg-foot").hidden = empty;
-  $("#dg-need-scan").hidden = empty || res.scanned;
+  $("#dg-need-scan").hidden = empty || res.scanned || DG.scanning;
   $("#dg-unclear").hidden = empty;
+  if (!opts.keepStatus) dgStatus(DG.scanning ? t(DG.inline ? "dg.checking" : "dg.wait_scan") : "");
+  $("#dg-recheck").disabled = DG.inline;
   if (empty) {
     DG.current = null;
     $("#dg-title").textContent = t("dg.empty_title");
@@ -1966,12 +1981,32 @@ async function openDiag(opts = {}) {
   if (opts.focus && !$("#screen-diag").hidden) $("#dg-title").focus({ preventScroll: true });
 }
 
-// «Volver a revisar»: vuelve a leer la lista y analiza otra vez el informe elegido (o el nuevo, si hay).
+function dgStatus(text) {
+  $("#dg-status").textContent = text || "";
+}
+
+// «Volver a revisar»: revisa los mods sin salir de aquí (el diagnóstico depende de qué hay instalado)
+// y, al acabar (onResults), vuelve a leer los informes y analiza otra vez el elegido (o el nuevo).
 async function recheckDiag() {
-  const cur = DG.reports.find(r => r.id === DG.current);
   const btn = $("#dg-recheck");
   btn.disabled = true;
-  try { await openDiag({ keep: cur ? cur.name : null, focus: true }); } finally { btn.disabled = false; }
+  DG.inline = true;
+  dgStatus(t("dg.checking"));
+  if (DG.scanning) return;  // ya hay una revisión de mods en marcha: se usa esa
+  if (!(await api().start_scan("mods"))) {  // otra tarea en marcha (p. ej. Explorar revisando packs)
+    DG.inline = false;
+    dgStatus(t("scan.busy"));
+    btn.disabled = false;
+    return;
+  }
+  DG.scanning = true;
+}
+
+// Con la revisión de mods nueva: lista de informes otra vez y el mismo informe analizado de nuevo.
+async function refreshDiag(asked) {
+  const cur = DG.reports.find(r => r.id === DG.current);
+  await openDiag({ keep: cur ? cur.name : null, focus: asked, keepStatus: true });
+  dgStatus(t("dg.checked", { time: new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" }) }));
 }
 
 function reportLabel(r, latest) {
@@ -1993,8 +2028,9 @@ async function runDiag(id) {
   $("#dg-title").textContent = res.head;
   $("#dg-deck").textContent = res.deck;
   $("#dg-need-scan").hidden = res.scanned;
-  $("#dg-list").innerHTML = res.cards.map(c => `<article class="dg-card">
-      <span class="dg-kicker${c.kind === "mixin" || c.kind === "suspect" ? " likely" : ""}">${esc(c.kicker)}</span>
+  const kick = c => (c.kind === "mixin" || c.kind === "suspect" ? " likely" : c.kind === "resolved" ? " resolved" : "");
+  $("#dg-list").innerHTML = res.cards.map(c => `<article class="dg-card${c.kind === "resolved" ? " resolved" : ""}">
+      <span class="dg-kicker${kick(c)}">${esc(c.kicker)}</span>
       <h3>${esc(c.title)}</h3>
       <p class="dg-why">${esc(c.why)}</p>
       ${c.evidence.length ? `<div class="dg-evidence" role="group" aria-label="${esc(t("dg.evidence_label"))}">${c.evidence.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
@@ -2021,10 +2057,9 @@ async function diagAction(btn) {
     return;
   }
   if (res.rows && res.rows.length && res.total !== undefined) { startApplyRows(res.rows); return; }
-  // Activar/desactivar: hecho al momento. Se vuelve a revisar para que Mis mods lo refleje y,
-  // al acabar, se vuelve aquí y se analiza otra vez el mismo informe con la revisión nueva.
-  DG.back = true;
-  startScan("mods");
+  // Activar/desactivar: hecho al momento. Se revisan los mods sin salir de aquí (Mis mods lo
+  // refleja) y, al acabar, se analiza otra vez el mismo informe con la revisión nueva.
+  recheckDiag();
 }
 
 /* ---------------------------------------------------------------- búsqueda por mitades */
@@ -2259,7 +2294,7 @@ function wireDiag() {
   $("#dg-recheck").addEventListener("click", recheckDiag);
   $("#dg-list").addEventListener("click", e => { const b = e.target.closest("[data-dg]"); if (b) diagAction(b); });
   $("#dg-open-folder").addEventListener("click", () => api().diag_open_folder());
-  $("#dg-scan").addEventListener("click", startScan);
+  $("#dg-scan").addEventListener("click", recheckDiag);
   $("#dg-copy").addEventListener("click", async () => {
     const res = await api().diag_copy(DG.current);
     $("#dg-hint").textContent = res.ok ? t("dg.copied") : res.message;

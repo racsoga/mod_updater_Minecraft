@@ -326,9 +326,68 @@ def plan_cards(findings: list[Finding], results: list, *, lookup, knowledge: dic
                 if any(cand.known_ids & a and y.known_ids & b for a, b in pairs)
                 or modid in y.mod.incompatible or y.known_ids & api]
 
+    def active_of(modid: str) -> list:
+        return [r for r in by_id.get(modid, []) if not r.mod.disabled]
+
+    def gone_why(ids: list[str]) -> str | None:
+        gone = [m for m in dict.fromkeys(ids) if m and not active_of(m)]
+        return t("dg.r_gone", count=len(gone), names=_join([name(m) for m in gone])) if gone else None
+
+    def no_longer(f: Finding) -> str | None:
+        """Por qué lo que dice el informe ya no pasa con los mods de ahora (None: sigue pasando).
+        El informe puede ser de antes de cambiar los mods; sin revisión no se puede saber."""
+        if not installed:
+            return None
+        if f.kind == "missing":
+            if all(not active_of(m) for m in f.mods):
+                return gone_why(f.mods)
+            have = active_of(f.target)
+            return t("dg.r_installed", name=have[0].name) if have else None
+        if f.kind in ("version", "mixin", "suspect"):
+            if f.mods and not active_of(f.mods[0]):
+                return gone_why(f.mods[:1])
+            if f.kind == "version" and f.target not in PLATFORM_IDS:
+                cur = active_of(f.target)
+                now, then = (cur[0].mod.version if cur else None), f.detail.get("have") or ""
+                old = _version_key(then)
+                if now and old and _version_key(now)[: len(old)] != old:
+                    return t("dg.r_changed", name=cur[0].name, version=now, have=then)
+            return None
+        if f.kind == "incompatible":
+            return gone_why([f.mods[0], f.target]) if not (active_of(f.mods[0]) and active_of(f.target)) else None
+        if f.kind == "duplicate":
+            files = f.detail.get("files", [])
+            if sum(1 for x in installed if x.mod.file_name in files and not x.mod.disabled) < 2:
+                return t("dg.r_duplicate", name=name(f.mods[0]))
+            return None
+        if f.kind == "wrong_loader":
+            fn = f.detail.get("file") or "?"
+            if not any(x.mod.file_name == fn and not x.mod.disabled for x in installed):
+                return t("dg.r_gone", count=1, names=fn)
+        return None
+
+    def title_of(f: Finding) -> str:
+        if f.kind == "missing":
+            return t("dg.t_missing", name=name(f.target))
+        if f.kind == "version":
+            return t("dg.t_platform" if f.target in PLATFORM_IDS else "dg.t_version",
+                     name=name(f.mods[0] if f.target in PLATFORM_IDS else f.target))
+        if f.kind == "incompatible":
+            return t("dg.t_incompat", name=name(f.mods[0]), other=name(f.target))
+        if f.kind == "duplicate":
+            return t("dg.t_duplicate", name=name(f.mods[0]))
+        if f.kind == "wrong_loader":
+            return t("dg.t_wrong_loader", file=f.detail.get("file") or "?")
+        return t("dg.t_suspect", name=name(f.mods[0]))
+
     cards: list[Card] = []
+    done: list[Card] = []  # lo que ya no pasa: sin acciones y al final
     for f in findings:
         ev = list(f.evidence)
+        why_not = no_longer(f)
+        if why_not:
+            done.append(Card("resolved", t("dg.k_resolved"), title_of(f), why_not, ev))
+            continue
         if f.kind == "missing":
             needers = [r for m in f.mods for r in by_id.get(m, [])]
             dep_name = name(f.target)
@@ -450,7 +509,7 @@ def plan_cards(findings: list[Finding], results: list, *, lookup, knowledge: dic
             if f.kind == "oom":  # cuánta memoria asignar: panel de Análisis (ram.py)
                 c.actions.append(Action("ram", t("dg.act_ram")))
             cards.append(c)
-    return _merge(cards)
+    return _merge(cards) + done
 
 
 def _merge(cards: list[Card]) -> list[Card]:

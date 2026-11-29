@@ -20,7 +20,8 @@ La sección de cada versión es la que se publica como notas de la Release al cr
 
 - **Diagnóstico** (pestaña nueva): lee los crash reports y los logs de la partida del perfil, en tu PC y sin IA, y dice qué mod sospechar con la línea del informe que lo demuestra. Reconoce dependencias que faltan o son viejas, mods para otra versión, incompatibilidades, mixins que fallan (y con qué otro mod chocan), mods repetidos o de otro cargador, Java y falta de memoria; los patrones están en `knowledge/crasheos.json`.
   - Acciones de un clic que no crean problemas nuevos: instalar lo que falta, cambiar un mod por otro cuando chocan ("Cambiar Embeddium por Sodium" arregla a la vez la dependencia y la incompatibilidad), activar, desactivar (nombrando también a los que dependen), actualizar o volver a una versión anterior. "Actualizar" solo se propone si hay versión más nueva.
-  - **Volver a revisar**: vuelve a leer los informes y a analizar el elegido (o el crash nuevo, si ha aparecido uno) sin salir de la pestaña. Tras activar o desactivar un mod desde una tarjeta, se revisan los mods y se vuelve a *Diagnóstico* con el mismo informe analizado otra vez.
+  - **Al día con tus mods**: cada informe se contrasta con la revisión actual. Lo que ya no pasa (el mod que fallaba ya no está o está desactivado, la dependencia que faltaba ya está instalada, la versión ha cambiado...) sale como *Ya no pasa*, sin acciones y al final; si no queda nada, dice que el informe ya no se aplica.
+  - **Volver a revisar**: revisa tus mods sin salir de la pestaña (con el progreso al lado del botón), vuelve a leer los informes y analiza otra vez el elegido, o el crash nuevo si ha aparecido uno. Lo mismo tras activar o desactivar un mod desde una tarjeta y al terminar la revisión del arranque si estás en *Diagnóstico*.
   - Aviso en la pestaña y en *Mis mods* cuando hay un crash report nuevo. *Copiar resumen* para pegarlo en el issue del mod, sin tu usuario de Windows ni de Minecraft.
 
 - **Buscar el mod culpable por mitades** (desde *Diagnóstico*): desactiva la mitad de los sospechosos, abres Minecraft y dices si sigue fallando; repite hasta dar con él y al terminar lo deja todo como estaba. Nunca deja un mod activo sin su librería, permite descartar mods de antemano, dice cuántas vueltas quedan, más o menos, y, si se cierra la app a medias, ofrece continuar o restaurar. Si una vuelta no se puede preparar, cancela y lo deja todo como estaba. Mientras dura, no se pueden cambiar mods desde otro sitio (ni desde la CLI).
@@ -46,6 +47,8 @@ La sección de cada versión es la que se publica como notas de la Release al cr
 - **Accesibilidad**: al cambiar de pantalla (p. ej. tras una acción de *Diagnóstico* o en cada vuelta de la búsqueda por mitades), el foco del teclado pasa al título de la pantalla nueva en vez de perderse.
 
 ### Corregido
+- Ya se puede **seleccionar y copiar texto** en la ventana (nombres de mods, mensajes, líneas de los informes...).
+- Al terminar la revisión de mods ya no te saca de la pestaña en la que estás (p. ej. *Diagnóstico* mientras acaba la revisión del arranque).
 - **Sugerencias** ya no quita un mod que necesita otro que vas a añadir o que se queda (p. ej. Balm si añades Waystones), ni sus dependencias indirectas. Lo explica en una frase en la revisión del plan. Lo mismo al importar una lista y quitar lo que sobra ([#12](https://github.com/racsoga/mod_updater_Minecraft/issues/12)).
 
 ## [0.3.0] - 2026-11-21
