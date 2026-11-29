@@ -65,6 +65,16 @@ Mod Updater checks your Minecraft `mods` folder, recognises each mod by its fing
   </tr>
 </table>
 
+### Diagnosis, shaders and memory
+
+<table>
+  <tr>
+    <td><img src="docs/images/diagnosis.png" alt="Diagnosis: the suspected mod, the crash report line that shows it and buttons to roll back to an older version or disable it"></td>
+    <td><img src="docs/images/shaders-en.png" alt="My mods with the Shaders type selected: BSL Shaders with a new version and the Update 1 shader button"></td>
+    <td><img src="docs/images/memory.png" alt="Memory for Minecraft: Allocate 6 GB, the -Xmx6G argument to copy and where to paste it in the launcher"></td>
+  </tr>
+</table>
+
 ## Download
 
 1. Download [**ModUpdater.exe**](https://github.com/racsoga/mod_updater_Minecraft/releases/latest/download/ModUpdater.exe) (latest version; also under [*Releases*](https://github.com/racsoga/mod_updater_Minecraft/releases/latest), with the notes and the SHA-256).
@@ -194,6 +204,48 @@ Nothing changes until you tick it and confirm. You answer a few questions (what 
 - **Add:** popular mods that exist for your version and don't clash with the ones you have.
 
 These are automatic rules based on CurseForge and Modrinth data, not expert advice: review them. Removing a mod moves it to the backup and can be **undone**.
+</details>
+
+<details>
+<summary><b>How do I disable a mod without deleting it?</b></summary>
+
+In *My mods*, with the switch on its row (or *Enable or disable several*). The file is renamed to `mod.jar.disabled`, as Prism, CurseForge and Modrinth App do, and Minecraft doesn't load it. Nothing is deleted and no backup is made: to undo it, enable it again. If you disable a library other mods use, the app warns you first.
+</details>
+
+<details>
+<summary><b>How do I stop a mod from updating? And go back to an older version?</b></summary>
+
+In *See changes* (or *Versions*) on its row: **Don't update this mod**, with an optional reason ("the server uses this one"). The mod goes to *Pinned* and is left out of "Update all". The same panel lists the versions published for your Minecraft: choosing one installs it, with a backup and **Undo**, and pins it.
+</details>
+
+<details>
+<summary><b>Minecraft crashes on launch. How do I know which mod it is?</b></summary>
+
+The **Diagnosis** tab reads the crash report or log on your PC (no AI, no connection), tells you which mod to suspect with the line that shows it, and offers a one-click fix (install what's missing, swap an incompatible mod, disable it or roll back). If it isn't clear, **Find the culprit mod by halves**: it disables half of the suspects, you open the game and say whether it still crashes, until it finds it; and if the crash comes from two mods together, *Find which other mod it clashes with*. When it's done, everything is back as it was.
+</details>
+
+<details>
+<summary><b>Can I move my mods to another Minecraft version?</b></summary>
+
+In *Analysis → Move to another Minecraft version* you pick the version and see how many of your mods already exist for it, which are missing (with the date and version of their latest release) and which have an alternative. *Create a profile for that version* sets it up in a new folder with what's ready, without touching your current profile.
+</details>
+
+<details>
+<summary><b>How do I set up my server's mods?</b></summary>
+
+Add the server's `mods` folder as a profile and tick *It's a server* in Settings. From your profile, *Compare with the server* shows what gets copied, what gets updated and what's client-only (not copied). *Copy N mods to the server* brings over your exact files, with a backup of the server, and never leaves two versions of the same mod. Not while the server is running.
+</details>
+
+<details>
+<summary><b>Does it also handle shaders and resource packs?</b></summary>
+
+Yes: in *My mods* and *Explore*, choose the **Type** (Mods · Resource packs · Shaders). They're identified, updated and installed like mods, with a backup and Undo. Shaders need Iris or Oculus: if you have neither, the app tells you. Unzipped packs (in a folder) load in the game but can't be updated from here.
+</details>
+
+<details>
+<summary><b>How much memory should I give Minecraft?</b></summary>
+
+*Analysis → Memory for Minecraft* works it out from your active mods and your PC's RAM, with the `-Xmx` ready to copy and where to paste it. The figures come from recognised guides (CurseForge, Enigmatica, ModdedMC), linked in the panel. More memory isn't always better. The app only reads the launcher's profiles: it never changes them.
 </details>
 
 ## Privacy

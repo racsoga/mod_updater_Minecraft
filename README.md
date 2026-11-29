@@ -65,6 +65,16 @@ Mod Updater revisa la carpeta `mods` de tu Minecraft, reconoce cada mod por su h
   </tr>
 </table>
 
+### Diagnóstico, shaders y memoria
+
+<table>
+  <tr>
+    <td><img src="docs/images/diagnostico.png" alt="Diagnóstico: el mod sospechoso, la línea del informe que lo demuestra y botones para volver a una versión anterior o desactivarlo"></td>
+    <td><img src="docs/images/shaders.png" alt="Mis mods con el tipo Shaders elegido: BSL Shaders con versión nueva y el botón Actualizar 1 shader"></td>
+    <td><img src="docs/images/memoria.png" alt="Memoria para Minecraft: Asigna 6 GB, el argumento -Xmx6G para copiar y dónde pegarlo en el launcher"></td>
+  </tr>
+</table>
+
 ## Descarga
 
 1. Descarga [**ModUpdater.exe**](https://github.com/racsoga/mod_updater_Minecraft/releases/latest/download/ModUpdater.exe) (última versión; también en [*Releases*](https://github.com/racsoga/mod_updater_Minecraft/releases/latest), con las notas y el SHA-256).
@@ -194,6 +204,48 @@ No se cambia nada hasta que tú lo marques y lo confirmes. Respondes unas pregun
 - **Añadir:** mods populares que existen para tu versión y no chocan con los que tienes.
 
 Son reglas automáticas a partir de los datos de CurseForge y Modrinth, no una opinión experta: revísalas. Quitar un mod lo mueve a la copia de seguridad y se puede **Deshacer**.
+</details>
+
+<details>
+<summary><b>¿Cómo desactivo un mod sin borrarlo?</b></summary>
+
+En *Mis mods*, con el interruptor de su fila (o *Activar o desactivar varios*). El archivo pasa a llamarse `mod.jar.disabled`, como hacen Prism, CurseForge y Modrinth App, y Minecraft no lo carga. No se borra nada ni se crea copia: para deshacerlo, se vuelve a activar. Si desactivas una librería que usan otros mods, la app te avisa antes.
+</details>
+
+<details>
+<summary><b>¿Cómo evito que un mod se actualice? ¿Y volver a una versión anterior?</b></summary>
+
+En *Ver cambios* (o *Versiones*) de su fila: **No actualizar este mod**, con un motivo opcional ("el servidor usa esta"). El mod queda en *Fijados* y no entra en "Actualizar todo". En el mismo panel están las versiones publicadas para tu Minecraft: elegir una la instala, con copia y **Deshacer**, y la deja fijada.
+</details>
+
+<details>
+<summary><b>Minecraft se cierra al abrir. ¿Cómo sé qué mod es?</b></summary>
+
+Pestaña **Diagnóstico**: lee el crash report o el log en tu PC (sin IA ni conexión), dice qué mod sospechar con la línea que lo demuestra y ofrece arreglarlo con un clic (instalar lo que falta, cambiar un mod incompatible, desactivar o volver a una versión anterior). Si no queda claro, **Buscar el mod culpable por mitades**: desactiva la mitad de los sospechosos, abres el juego y dices si sigue fallando, hasta dar con él; y si el fallo es de dos mods juntos, *Buscar con qué otro mod choca*. Al terminar, todo vuelve a estar como estaba.
+</details>
+
+<details>
+<summary><b>¿Puedo pasar mis mods a otra versión de Minecraft?</b></summary>
+
+En *Análisis → Pasar a otra versión de Minecraft* eliges la versión y ves cuántos de tus mods existen ya para ella, cuáles faltan (con la fecha y la versión de su última publicación) y cuáles tienen alternativa. *Crear perfil para esa versión* lo prepara en una carpeta nueva con lo que está listo, sin tocar tu perfil actual.
+</details>
+
+<details>
+<summary><b>¿Cómo preparo los mods de mi servidor?</b></summary>
+
+Añade la carpeta `mods` del servidor como perfil y marca *Es un servidor* en Ajustes. Desde tu perfil, *Comparar con el servidor* dice qué se copia, qué se actualiza y qué es solo de cliente (no se copia). *Copiar N mods al servidor* lleva tus mismos archivos, con copia de seguridad del servidor, y nunca deja dos versiones del mismo mod. No se hace con el servidor en marcha.
+</details>
+
+<details>
+<summary><b>¿Gestiona también shaders y resource packs?</b></summary>
+
+Sí: en *Mis mods* y *Explorar*, elige el **Tipo** (Mods · Resource packs · Shaders). Se identifican, actualizan e instalan igual que los mods, con copia y Deshacer. Los shaders necesitan Iris u Oculus: si no tienes ninguno, la app lo avisa. Los packs sin comprimir (en una carpeta) se cargan en el juego pero no se pueden actualizar desde aquí.
+</details>
+
+<details>
+<summary><b>¿Cuánta memoria le doy a Minecraft?</b></summary>
+
+*Análisis → Memoria para Minecraft* lo calcula según tus mods activos y la RAM de tu PC, con el `-Xmx` listo para copiar y dónde pegarlo. Las cifras salen de guías reconocidas (CurseForge, Enigmatica, ModdedMC), enlazadas en el panel. Más memoria no siempre es mejor. La app solo lee los perfiles del launcher: nunca los cambia.
 </details>
 
 ## Privacidad
