@@ -20,6 +20,7 @@ La sección de cada versión es la que se publica como notas de la Release al cr
 
 - **Diagnóstico** (pestaña nueva): lee los crash reports y los logs de la partida del perfil, en tu PC y sin IA, y dice qué mod sospechar con la línea del informe que lo demuestra. Reconoce dependencias que faltan o son viejas, mods para otra versión, incompatibilidades, mixins que fallan (y con qué otro mod chocan), mods repetidos o de otro cargador, Java y falta de memoria; los patrones están en `knowledge/crasheos.json`.
   - Acciones de un clic que no crean problemas nuevos: instalar lo que falta, cambiar un mod por otro cuando chocan ("Cambiar Embeddium por Sodium" arregla a la vez la dependencia y la incompatibilidad), activar, desactivar (nombrando también a los que dependen), actualizar o volver a una versión anterior. "Actualizar" solo se propone si hay versión más nueva.
+  - **Volver a revisar**: vuelve a leer los informes y a analizar el elegido (o el crash nuevo, si ha aparecido uno) sin salir de la pestaña. Tras activar o desactivar un mod desde una tarjeta, se revisan los mods y se vuelve a *Diagnóstico* con el mismo informe analizado otra vez.
   - Aviso en la pestaña y en *Mis mods* cuando hay un crash report nuevo. *Copiar resumen* para pegarlo en el issue del mod, sin tu usuario de Windows ni de Minecraft.
 
 - **Buscar el mod culpable por mitades** (desde *Diagnóstico*): desactiva la mitad de los sospechosos, abres Minecraft y dices si sigue fallando; repite hasta dar con él y al terminar lo deja todo como estaba. Nunca deja un mod activo sin su librería, permite descartar mods de antemano, dice cuántas vueltas quedan, más o menos, y, si se cierra la app a medias, ofrece continuar o restaurar. Si una vuelta no se puede preparar, cancela y lo deja todo como estaba. Mientras dura, no se pueden cambiar mods desde otro sitio (ni desde la CLI).
@@ -41,7 +42,7 @@ La sección de cada versión es la que se publica como notas de la Release al cr
   - Lee también los perfiles del launcher de Microsoft Store (`launcher_profiles_microsoft_store.json`). Si el perfil no tiene `-Xmx`, dice cuánto le da el launcher por defecto: 2 GB hasta la 1.21.x y 4 GB desde la 26.1.
 
 ### Cambiado
-- Las notas de cada Release enlazan la **política de firma de código** (*Code signing policy*, SignPath Foundation).
+- Las notas de cada Release enlazan la **política de firma de código** (*Code signing policy*): los ejecutables aún no están firmados, y la política explica cómo comprobarlos y abrirlos igualmente.
 - **Accesibilidad**: al cambiar de pantalla (p. ej. tras una acción de *Diagnóstico* o en cada vuelta de la búsqueda por mitades), el foco del teclado pasa al título de la pantalla nueva en vez de perderse.
 
 ### Corregido
