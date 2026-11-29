@@ -301,3 +301,33 @@ def test_api_config_is_not_written_while_busy(tmp_path, monkeypatch):
     finally:
         a._busy.release()
     assert not res["ok"] and (g / "config" / "jei.toml").read_text(encoding="utf-8") == "x = 5\n"
+
+
+def _damaged_zip(tmp_path) -> Path:
+    """Zip con config/a.toml bien y config/b.toml dañado (contenido cambiado, CRC sin tocar)."""
+    pack = tmp_path / "danado.zip"
+    with zipfile.ZipFile(pack, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("lista.modlist.json", json.dumps(LIST))
+        z.writestr("config/a.toml", "nuevo")
+        z.writestr("config/b.toml", "SEGUNDO-CONTENIDO")
+    data = bytearray(pack.read_bytes())
+    data[data.index(b"SEGUNDO-CONTENIDO")] = ord("X")
+    pack.write_bytes(bytes(data))
+    return pack
+
+
+def test_import_damaged_entry_leaves_everything_as_it_was(tmp_path):
+    dst = tmp_path / "partida"
+    (dst / "config").mkdir(parents=True)
+    (dst / "config" / "a.toml").write_text("original", encoding="utf-8")
+    with pytest.raises(ConfigPackError):
+        import_config(_damaged_zip(tmp_path), dst, tmp_path / "antes")
+    assert (dst / "config" / "a.toml").read_text(encoding="utf-8") == "original"
+    assert not (dst / "config" / "b.toml").exists()
+
+
+def test_preview_rejects_damaged_entry(tmp_path):
+    dst = tmp_path / "partida"
+    dst.mkdir()
+    with pytest.raises(ConfigPackError):
+        preview_import(_damaged_zip(tmp_path), dst)
