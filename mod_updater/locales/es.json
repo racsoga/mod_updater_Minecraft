@@ -302,6 +302,7 @@
   "dg.kind_log": "registro de la última partida",
   "dg.latest": "(el último)",
   "dg.open_folder": "Abrir la carpeta de informes",
+  "dg.recheck": "Volver a revisar",
   "dg.loading": "Leyendo el informe…",
   "dg.need_scan": "Revisa tus mods para ver las acciones de un clic.",
   "dg.evidence_label": "Líneas del informe que lo demuestran",

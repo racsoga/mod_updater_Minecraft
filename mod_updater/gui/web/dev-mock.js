@@ -292,12 +292,14 @@
     bisect_cancel: async () => { bs = null; return { ok: true, problems: [] }; },
     // Diagnóstico de ejemplo (?nodiag: sin informes). Casos de dos crash reports reales (anonimizados).
     diag_new: async () => ({ new: !params.has("nodiag") && !diagSeen, date: "2026-11-24T12:08" }),
-    diag_reports: async () => {
+    diag_reports: async (keep = null) => {
       diagSeen = true;
-      return { ok: true, scanned: true, reports: params.has("nodiag") ? [] : [
+      const reports = params.has("nodiag") ? [] : [
         { id: 0, name: "crash-2026-11-24_12.08.00-client.txt", kind: "client", date: "2026-11-24T12:08" },
         { id: 1, name: "crash-2026-11-22_18.08.26-fml.txt", kind: "fml", date: "2026-11-22T18:08" },
-        { id: 2, name: "latest.log", kind: "log", date: "2026-11-28T12:44" }] };
+        { id: 2, name: "latest.log", kind: "log", date: "2026-11-28T12:44" }];
+      const kept = reports.findIndex(r => r.name === keep);
+      return { ok: true, scanned: true, selected: kept >= 0 ? kept : 0, reports };
     },
     diag_run: async id => {
       await new Promise(r => setTimeout(r, 200));
