@@ -227,8 +227,32 @@ a:hover { text-decoration: underline; }
 /* Diagnóstico (hito 4) */
 .tab { position: relative; }
 .tab-dot { position: absolute; top: 8px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+/* Diagnóstico: estado actual. Un punto antes del título: verde si todo está bien, ámbar si hay problemas. */
+.dg-lede h2::before { content: ""; display: none; width: 12px; height: 12px; border-radius: 50%; margin-right: 14px; vertical-align: 0.12em; }
+.dg-lede.ok h2::before { display: inline-block; background: var(--link); }
+.dg-lede.bad h2::before { display: inline-block; background: var(--warn); }
 .dg-source { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 20px; }
-.dg-source .select { min-width: min(320px, 100%); }
+.dg-last { margin: -6px 0 20px; color: var(--muted); font-size: 14px; }
+.dg-group { display: grid; gap: 14px; }
+.dg-group + .dg-group { margin-top: 26px; }
+.dg-origin { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.dg-group .dg-foot, .dg-report-body .dg-foot { margin: 2px 0 0; }
+.dg-foot .dg-unclear { margin: 0; flex-basis: 100%; }
+/* Informes antiguos: plegados y fuera de la vista principal. */
+.dg-fold { margin-top: 30px; }
+.dg-fold > summary { cursor: pointer; width: max-content; padding: 6px 0; font-size: 17px; font-weight: 600; color: var(--text); }
+.dg-fold > summary:hover { color: var(--link); }
+.dg-fold > .an-hint { margin: 4px 0 12px; }
+.dg-reports { display: grid; gap: 10px; }
+.dg-report { background: var(--panel); border: 1px solid var(--frame); border-radius: 16px; padding: 12px 18px; }
+.dg-report > summary { cursor: pointer; font-size: 15px; color: var(--muted-strong); }
+.dg-report > summary:hover, .dg-report[open] > summary { color: var(--text); }
+.dg-report-date { font-weight: 500; }
+.dg-report-why { margin-left: 6px; font-size: 13px; color: var(--muted); }
+.dg-report-body { display: grid; gap: 14px; margin: 14px 0 4px; }
+.dg-report-body .dg-card { background: var(--charcoal); }
+.dg-more { justify-self: start; }
+#screen-diag { padding-bottom: 120px; }
 .dg-meta { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .dg-list { display: grid; gap: 14px; }
 .dg-card { background: var(--panel); border: 1px solid var(--frame); border-radius: 24px; padding: 22px 26px 20px; }
@@ -245,7 +269,7 @@ a:hover { text-decoration: underline; }
 .dg-note { margin: 0 0 14px; font-size: 14px; color: var(--muted-strong); }
 .dg-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .dg-card .cl-error { margin: 12px 0 0; }
-.dg-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin: 22px 0 120px; }
+.dg-foot { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; margin: 22px 0 0; }
 .dg-foot .an-hint { margin: 0; flex: 1; min-width: 260px; }
 
 /* Búsqueda por mitades (hito 5) */

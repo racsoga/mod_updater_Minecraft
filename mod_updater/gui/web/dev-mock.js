@@ -50,6 +50,56 @@
 
   const emit = (e, p) => window.onBackend(e, p);
   let diagSeen = false;
+
+  // ---- Diagnóstico (simulador)
+  const diagCase = () => params.get("diag") || (params.has("oom") ? "oom" : "ok");
+  // Fecha local en ISO sin zona (como la manda Python): hace `hours` horas.
+  const todayAt = hours => { const d = new Date(Date.now() + hours * 3600000); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+  const CRASH_NOW = "crash-hoy-fml.txt";
+  // Informes antiguos: 28/11 resuelto, 24/11 arrancó bien después, junio y 2025 (más de 30 días: "Ver más").
+  const OLD_REPORTS = [
+    { id: "crash-2026-11-28_13.58.16-fml.txt", kind: "fml", date: "2026-11-28T13:58", reason: "fixed" },
+    { id: "crash-2026-11-24_12.08.00-client.txt", kind: "client", date: "2026-11-24T12:08", reason: "launched" },
+    { id: "crash-2026-11-22_18.08.26-fml.txt", kind: "fml", date: "2026-11-22T18:08", reason: "fixed" },
+    { id: "crash-2026-11-22_17.52.35-fml.txt", kind: "fml", date: "2026-11-22T17:52", reason: "fixed" },
+    { id: "crash-2026-06-14_18.02.11-client.txt", kind: "client", date: "2026-06-14T18:02", reason: "launched" },
+    { id: "crash-2026-06-02_20.15.40-fml.txt", kind: "fml", date: "2026-06-02T20:15", reason: "fixed" },
+    { id: "crash-2025-09-03_21.40.12-client.txt", kind: "client", date: "2025-09-03T21:40", reason: null },
+    { id: "crash-2025-08-30_11.04.55-fml.txt", kind: "fml", date: "2025-08-30T11:04", reason: "fixed" }];
+  async function diagText() {
+    const S = await strings(settings.language);
+    const fill = (key, p = {}) => S[key].replace(/\{(\w+)\}/g, (m, k) => p[k] ?? m);
+    const one = (key, p) => fill(`${key}_${p.count === 1 ? "one" : "other"}`, p);
+    return { fill, one };
+  }
+  const sodiumCard = (fill, one) => ({
+    kind: "missing", kicker: fill("dg.k_missing"), title: fill("dg.t_missing", { name: "Sodium" }),
+    why: one("dg.w_missing", { count: 2, names: "Iris Flywheel Compat y Create Better FPS", dep: "Sodium", range: fill("dg.range_min", { version: "0.6.9" }) })
+      + " " + fill("dg.w_incompat", { name: "Iris", other: "Embeddium" }),
+    note: "", evidence: ["Mod irisflw requires sodium 0.6.9 or above", "Mod createbetterfps requires sodium 0.6.9 or above",
+      "Currently, sodium is not installed", "Mod iris is incompatible with embeddium 0.0.1 or above",
+      "The reason is: Iris and Embeddium cannot be used together. Please use Sodium 0.8 instead."],
+    actions: [{ id: "a1", primary: true, type: "swap", label: fill("dg.act_swap", { old: "Embeddium", new: "Sodium" }) },
+      { id: "a2", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris Flywheel Compat y Create Better FPS" }) },
+      { id: "a3", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris" }) }] });
+  const mixinCard = fill => ({
+    kind: "mixin", kicker: fill("dg.k_likely"), title: fill("dg.t_mixin_other", { name: "Iris Flywheel Compat", other: "Create" }),
+    why: fill("dg.w_mixin_other", { name: "Iris Flywheel Compat", other: "Create", cls: "AllSpecialTextures" }),
+    note: fill("dg.no_newer", { name: "Iris Flywheel Compat" }),
+    evidence: ["Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinPreProcessorException: Attach error for irisflw.mixins.create.json:MixinOutlineParams from mod irisflw",
+      "Caused by: java.lang.ClassNotFoundException: com.simibubi.create.AllSpecialTextures"],
+    actions: [{ id: "a4", primary: true, type: "versions", label: fill("dg.act_versions", { name: "Create" }) },
+      { id: "a5", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris Flywheel Compat" }) }] });
+  const cataclysmCard = (fill, one) => ({
+    kind: "missing", kicker: fill("dg.k_missing"), title: fill("dg.t_missing", { name: "L_Ender's Cataclysm" }),
+    why: one("dg.w_missing", { count: 1, names: "Mowzie's Cataclysm", dep: "L_Ender's Cataclysm", range: fill("dg.range_min", { version: "2.13" }) }),
+    note: "", evidence: [fill("dg.ev_requires", { file: "mowzies_cataclysm-1.2.2.jar", dep: "cataclysm", range: "[2.13,)" })],
+    actions: [{ id: "a6", primary: true, type: "install", label: fill("dg.act_install", { name: "L_Ender's Cataclysm" }) },
+      { id: "a7", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Mowzie's Cataclysm" }) }] });
+  const oomCard = fill => ({
+    kind: "oom", kicker: fill("dg.k_oom"), title: fill("dg.t_oom"), why: fill("dg.w_oom"), note: "",
+    evidence: ["java.lang.OutOfMemoryError: Java heap space"],
+    actions: [{ id: "a9", primary: true, type: "ram", label: fill("dg.act_ram") }] });
   let bs = null;
   const bsView = () => ({ ok: true, active: !bs.done, done: bs.done, round: bs.round, left: bs.done ? 0 : Math.max(1, Math.ceil(Math.log2(Math.max(bs.suspects.length, 1))) + (bs.proven ? 0 : 1)), suspects: bs.suspects.length,
     testing: bs.testing, result: bs.result, result_rows: bs.result.map(n => rows.find(r => r.name === n).id), problems: [], pair: bs.pair || null });
@@ -290,51 +340,40 @@
       bsNext(); return bsView();
     },
     bisect_cancel: async () => { bs = null; return { ok: true, problems: [] }; },
-    // Diagnóstico de ejemplo (?nodiag: sin informes). Casos de dos crash reports reales (anonimizados).
-    diag_new: async () => ({ new: !params.has("nodiag") && !diagSeen, date: "2026-11-24T12:08" }),
-    diag_reports: async (keep = null) => {
+    // Diagnóstico de ejemplo: ?diag=ok (sin problemas, por defecto), ?diag=static (falta una
+    // dependencia en la carpeta), ?diag=crash (crash de hoy, posterior al último cambio, que aún aplica),
+    // ?diag=oom (sin memoria). Casos de crash reports reales (anonimizados).
+    diag_new: async () => ({ new: diagCase() === "crash" && !diagSeen, date: todayAt(-1) }),
+    diag_state: async () => {
       diagSeen = true;
-      const reports = params.has("nodiag") ? [] : [
-        { id: 0, name: "crash-2026-11-24_12.08.00-client.txt", kind: "client", date: "2026-11-24T12:08" },
-        { id: 1, name: "crash-2026-11-22_18.08.26-fml.txt", kind: "fml", date: "2026-11-22T18:08" },
-        { id: 2, name: "latest.log", kind: "log", date: "2026-11-28T12:44" }];
-      const kept = reports.findIndex(r => r.name === keep);
-      return { ok: true, scanned: true, selected: kept >= 0 ? kept : 0, reports };
+      await new Promise(r => setTimeout(r, 150));
+      const { fill, one } = await diagText();
+      const c = diagCase();
+      const groups = [];
+      if (c === "static") groups.push({ origin: "folder", cards: [cataclysmCard(fill, one)] });
+      if (c === "crash") groups.push({ origin: "report", report: { id: CRASH_NOW, kind: "fml", date: todayAt(-1), reason: null }, cards: [sodiumCard(fill, one)] });
+      if (c === "oom") groups.push({ origin: "report", report: { id: CRASH_NOW, kind: "client", date: todayAt(-1), reason: null }, cards: [oomCard(fill)] });
+      const problems = groups.reduce((n, g) => n + Math.max(1, g.cards.length), 0);
+      const old = OLD_REPORTS.filter(r => c !== "ok" || r.id !== "crash-2025-09-03_21.40.12-client.txt");
+      return { ok: true, scanned: true, problems,
+        head: problems ? one("dg.now_bad", { count: problems }) : fill("dg.now_ok"),
+        deck: problems ? fill("dg.now_bad_deck") : fill("dg.now_ok_deck"), groups,
+        last: c === "ok" ? { date: "2026-11-28T13:58", state: "fixed" } : c === "static" ? { date: "2026-11-28T13:58", state: "fixed" } : null,
+        previous: old.filter(r => !r.reason), history: old.filter(r => r.reason) };
     },
-    diag_run: async id => {
-      await new Promise(r => setTimeout(r, 200));
-      const S = await strings(settings.language);
-      const fill = (key, p = {}) => S[key].replace(/\{(\w+)\}/g, (m, k) => p[k] ?? m);
-      const one = (key, p) => fill(`${key}_${p.count === 1 ? "one" : "other"}`, p);
-      if (params.has("oom")) return { ok: true, head: fill("dg.t_oom"), deck: fill("dg.d_game"), scanned: true, cards: [{
-        kind: "oom", kicker: fill("dg.k_oom"), title: fill("dg.t_oom"), why: fill("dg.w_oom"), note: "",
-        evidence: ["java.lang.OutOfMemoryError: Java heap space"],
-        actions: [{ id: "a9", primary: true, type: "ram", label: fill("dg.act_ram") }] }] };
-      if (id === 2) return { ok: true, head: fill("dg.h_none_found"), deck: fill("dg.d_none_found"), cards: [], scanned: true };
-      // ?resolved: el informe es de antes de cambiar los mods y lo que decía ya no pasa.
-      if (id === 1 && params.has("resolved")) return { ok: true, head: fill("dg.h_resolved"), deck: fill("dg.d_resolved"), scanned: true, cards: [{
+    diag_report: async id => {
+      await new Promise(r => setTimeout(r, 150));
+      const { fill, one } = await diagText();
+      const rep = OLD_REPORTS.find(r => r.id === id);
+      if (!rep) return { ok: true, cards: [sodiumCard(fill, one)], reason: null, none_found: false };
+      if (rep.reason === "launched") return { ok: true, reason: "launched", none_found: false, cards: [{ ...mixinCard(fill), actions: [] }] };
+      if (rep.reason === "fixed") return { ok: true, reason: "fixed", none_found: false, cards: [{
         kind: "resolved", kicker: fill("dg.k_resolved"), title: fill("dg.t_missing", { name: "cataclysm" }), note: "", actions: [],
-        why: fill("dg.r_gone_one", { names: "mowzies_cataclysm" }),
+        why: one("dg.r_gone", { count: 1, names: "mowzies_cataclysm" }),
         evidence: ["Mod mowzies_cataclysm requires cataclysm 2.13 or above", "Currently, cataclysm is not installed"] }] };
-      if (id === 1) return { ok: true, head: one("dg.h_load", { count: 1 }), deck: fill("dg.d_load"), scanned: true, cards: [{
-        kind: "missing", kicker: fill("dg.k_missing"), title: fill("dg.t_missing", { name: "Sodium" }),
-        why: one("dg.w_missing", { count: 2, names: "Iris Flywheel Compat y Create Better FPS", dep: "Sodium", range: fill("dg.range_min", { version: "0.6.9" }) })
-          + " " + fill("dg.w_incompat", { name: "Iris", other: "Embeddium" }),
-        note: "", evidence: ["Mod irisflw requires sodium 0.6.9 or above", "Mod createbetterfps requires sodium 0.6.9 or above",
-          "Currently, sodium is not installed", "Mod iris is incompatible with embeddium 0.0.1 or above",
-          "The reason is: Iris and Embeddium cannot be used together. Please use Sodium 0.8 instead."],
-        actions: [{ id: "a1", primary: true, type: "swap", label: fill("dg.act_swap", { old: "Embeddium", new: "Sodium" }) },
-          { id: "a2", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris Flywheel Compat y Create Better FPS" }) },
-          { id: "a3", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris" }) }] }] };
-      return { ok: true, head: fill("dg.t_suspect", { name: "Iris Flywheel Compat" }), deck: fill("dg.d_game"), scanned: true, cards: [{
-        kind: "mixin", kicker: fill("dg.k_likely"), title: fill("dg.t_mixin_other", { name: "Iris Flywheel Compat", other: "Create" }),
-        why: fill("dg.w_mixin_other", { name: "Iris Flywheel Compat", other: "Create", cls: "AllSpecialTextures" }),
-        note: fill("dg.no_newer", { name: "Iris Flywheel Compat" }),
-        evidence: ["Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinPreProcessorException: Attach error for irisflw.mixins.create.json:MixinOutlineParams from mod irisflw",
-          "Caused by: java.lang.ClassNotFoundException: com.simibubi.create.AllSpecialTextures"],
-        actions: [{ id: "a4", primary: true, type: "versions", label: fill("dg.act_versions", { name: "Create" }) },
-          { id: "a5", primary: false, type: "disable", label: fill("dg.act_disable", { names: "Iris Flywheel Compat" }) }] }] };
+      return { ok: true, reason: null, none_found: false, cards: [mixinCard(fill)] };
     },
+    diag_reveal: async () => true,
     diag_copy: async () => ({ ok: true }),
     // Memoria (?lowram: PC de 8 GB con un modpack grande y 6 GB asignados).
     ram_info: async () => params.has("lowram")
@@ -346,7 +385,6 @@
       : { ok: true, mods: 92, total_gb: 16, tier: "light", range: [4, 6], cap_gb: 12, recommended_gb: 6, arg: "-Xmx6G", low_ram: false,
           current_gb: 2, current_default: false, profile: "NeoForge 1.21.1", warnings: ["too_little"], sources: RAM_SOURCES },
     ram_copy: async () => ({ ok: true, arg: "-Xmx6G" }),
-    diag_open_folder: async () => true,
     diag_do: async aid => {
       if (aid === "a9") return { ok: true, open_ram: true };
       if (aid === "a4") return { ok: true, open_versions: rows.find(r => r.name === "Create").id };

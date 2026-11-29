@@ -30,6 +30,7 @@ Actualizador de mods de Minecraft (NeoForge 1.21.1) en Python. Planes: `docs/PLA
 - `curseforge.py`, `modrinth.py` clientes; `net.py` reintentos.
 - `resolver.py` estado de cada jar (CurseForge principal, Modrinth respaldo).
 - `deps.py` plan de dependencias requeridas (recursivo, bloquea si una dependencia no es descargable).
+- `diagnose.py` informes de crash y tarjetas con acciones; `health.py` estado actual de la carpeta sin crash (lo que comprobaría el cargador); `versionrange.py` rangos de versiones como NeoForge (Maven) y Fabric.
 - `downloader.py` descarga verificada, backup en `.minecraft\mods_backup\<fecha>\` con `cambios.json`, poda de backups.
 - `procs.py` detecta Minecraft abierto; `main.py` CLI; `report.py` tabla.
 - `gui/` app pywebview: `api.py` (puente JS↔Python, la key nunca sale de Python), `web/` (HTML/CSS/JS, fuentes incluidas). `settings.py` ajustes en `%APPDATA%\mod_updater`, `credentials.py` key en keyring.

@@ -49,6 +49,7 @@ from ..deps import DependencyFinder, DepPlan, dependents_of, keep_needed, plan_w
 from ..resolver import DISABLE, ENABLE, REMOVE, UPDATE, Dep
 from ..pins import apply_pins, find_pins, pin_entry, pin_key
 from .. import diagnose as diag
+from .. import health
 from .. import bisect as bis
 from .. import migrate as migrate_mod
 from .. import server as server_mod
@@ -188,6 +189,11 @@ def _never_hang(method):
     return wrapper
 
 
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts).isoformat(timespec="minutes")
+
+
 class Api:
     def __init__(
         self,
@@ -218,9 +224,9 @@ class Api:
         self._migration: dict | None = None  # última comprobación de "pasar a otra versión"
         self._server_plan: tuple | None = None
         self._import_zip: Path | None = None  # .zip importado (lista + configuración)
-        self._diag_reports: list = []       # informes de la pestaña Diagnóstico (id = posición)
+        self._diag_states: dict = {}        # informes clasificados de la pestaña Diagnóstico (por nombre)
         self._diag_actions: dict = {}       # acciones propuestas por el diagnóstico (id -> diag.Action)
-        self._diag_cards: dict = {}         # tarjetas del último diagnóstico de cada informe (para copiar)
+        self._diag_cards: dict = {}         # tarjetas mostradas de cada informe (para copiar el resumen)
         self._explore_cache: dict = {}      # búsquedas recientes (no repetir peticiones al volver atrás)
         self._install: list[Resolution] = []  # plan de la cesta de Explorar, pendiente de confirmar
         self._install_kind = MODS            # tipo de lo que hay en self._install (mods, resource packs o shaders)
@@ -1249,44 +1255,28 @@ class Api:
         return s.mods_path.parent  # la carpeta de la partida contiene mods, logs y crash-reports
 
     def diag_new(self) -> dict:
-        """¿Hay un crash report nuevo (de los últimos 14 días) que aún no se ha visto?"""
+        """¿Hay un crash report nuevo sin ver? Solo cuenta si es posterior al último cambio de la carpeta
+        de mods, de los últimos 14 días, y no hay una partida posterior que llegara al menú o a un mundo."""
         s = self._settings()
         try:
-            crashes = [r for r in diag.list_reports(self._game_dir(s)) if r["kind"] != "log"]
+            reports = diag.list_reports(self._game_dir(s))
         except OSError:
-            crashes = []
-        newest = max((r["mtime"] for r in crashes), default=0)
-        fresh = newest > time.time() - DIAG_NEW_DAYS * 86400
+            reports = []
+        newest = max((r["date"] for r in reports if r["kind"] != "log"), default=0)
+        log = next((r for r in reports if r["kind"] == "log"), None)
+        if newest and log is not None and log["date"] > newest:
+            try:
+                if diag.launched_ok(diag.read_text(log["path"])):
+                    newest = 0
+            except OSError:
+                pass
         try:
             seen = float(s.diag_seen or 0)
         except (TypeError, ValueError):  # ajuste editado a mano
             seen = 0.0
-        return {"new": bool(newest > seen and fresh),
-                "date": datetime.fromtimestamp(newest).isoformat(timespec="minutes") if newest else None}
-
-    @_never_hang
-    def diag_reports(self, keep: str | None = None) -> dict:
-        """Informes de la partida del perfil activo (y los marca como vistos).
-
-        `selected`: el que hay que analizar. Si desde la última vez ha aparecido un crash report
-        nuevo, ese; si no, el llamado `keep` («Volver a revisar» con otro elegido); si no, el más
-        reciente. Los id son posiciones y cambian al aparecer informes: por eso se busca por nombre."""
-        s = self._settings()
-        before = {r["name"] for r in self._diag_reports}
-        self._diag_reports = diag.list_reports(self._game_dir(s))
-        self._diag_cards = {}  # guardadas por posición: con la lista nueva apuntarían a otro informe
-        self._diag_actions = {}
-        names = [r["name"] for r in self._diag_reports]
-        fresh = [i for i, r in enumerate(self._diag_reports) if before and r["kind"] != "log" and r["name"] not in before]
-        selected = fresh[0] if fresh else names.index(keep) if keep in names else 0
-        newest = max((r["mtime"] for r in self._diag_reports if r["kind"] != "log"), default=0)
-        if newest > (s.diag_seen or 0):
-            s.diag_seen = newest
-            save_settings(s, self._settings_file)
-        return {"ok": True, "scanned": bool(self._results), "selected": selected, "reports": [
-            {"id": i, "name": r["name"], "kind": r["kind"],
-             "date": datetime.fromtimestamp(r["mtime"]).isoformat(timespec="minutes")}
-            for i, r in enumerate(self._diag_reports)]}
+        fresh = newest > time.time() - DIAG_NEW_DAYS * 86400
+        new = newest > max(seen, health.folder_changed(s.mods_path)) and fresh
+        return {"new": bool(new), "date": _iso(newest) if newest else None}
 
     def _diag_lookup(self, s: Settings):
         """modId de una dependencia que falta → lo que se instalaría (Modrinth por slug). Sin red: None."""
@@ -1304,50 +1294,96 @@ class Api:
             return cache[modid]
         return lookup
 
+    def _diag_card(self, c, players: set) -> dict:
+        acts = []
+        for a in c.actions:
+            aid = f"a{len(self._diag_actions)}"
+            self._diag_actions[aid] = a
+            acts.append({"id": aid, "label": a.label, "primary": a.primary, "type": a.type})
+        return {"kind": c.kind, "kicker": c.kicker, "title": c.title, "why": c.why, "note": c.note,
+                "evidence": [diag.anonymize(e, players=players) for e in c.evidence], "actions": acts}
+
+    @staticmethod
+    def _diag_info(st) -> dict:
+        return {"id": st.rep["name"], "kind": st.rep["kind"], "date": _iso(st.rep["date"]),
+                "reason": st.status if st.status in (diag.FIXED, diag.LAUNCHED) else None}
+
     @_never_hang
-    def diag_run(self, report_id) -> dict:
-        """Lee un informe y devuelve las tarjetas con sus acciones (todo en local salvo buscar lo que falta)."""
-        try:
-            rep_ = self._diag_reports[int(report_id)]
-        except (IndexError, TypeError, ValueError):
+    def diag_state(self) -> dict:
+        """Estado actual de los mods: la comprobación de la carpeta con la revisión de ahora, más los
+        informes posteriores al último cambio que aún aplican. Los demás, en «Fallos anteriores» (aún
+        aplican) o en «Historial» (resueltos). El título nunca sale de un informe resuelto."""
+        s = self._settings()
+        if not self._results:
+            return {"ok": True, "scanned": False, "head": t("dg.now_wait"), "deck": t("dg.now_wait_deck")}
+        knowledge = load_knowledge()
+        reports = diag.list_reports(self._game_dir(s))
+        states = diag.classify_reports(reports, self._results, changed=health.folder_changed(s.mods_path),
+                                       knowledge=knowledge)
+        self._diag_states = {st.rep["name"]: st for st in states}
+        self._diag_actions, self._diag_cards = {}, {}
+        lookup = self._diag_lookup(s)
+
+        static = health.check_folder(self._results, loader=s.loader, minecraft=s.minecraft_version)
+        cards = diag.plan_cards(static, self._results, lookup=lookup, knowledge=knowledge)
+        seen_keys = set().union(*(c.keys for c in cards))
+        groups, total = [], len(cards)
+        if cards:
+            groups.append({"origin": "folder", "cards": [self._diag_card(c, set()) for c in cards]})
+        for st in states:
+            if st.status != diag.NOW:
+                continue
+            rc = [c for c in diag.plan_cards(st.findings, self._results, lookup=lookup, knowledge=knowledge)
+                  if c.kind != "resolved" and not (c.keys & seen_keys)]
+            if st.findings and not rc:
+                continue  # lo mismo que ya dice la comprobación de la carpeta
+            for c in rc:
+                seen_keys |= c.keys
+            self._diag_cards[st.rep["name"]] = (st.rep, rc, st.players)
+            groups.append({"origin": "report", "report": self._diag_info(st),
+                           "cards": [self._diag_card(c, st.players) for c in rc]})
+            total += max(1, len(rc))  # un fallo sin causa clara también cuenta
+
+        crashes = [st for st in states if st.rep["kind"] != "log"]
+        last = None
+        if crashes and crashes[0].status != diag.NOW:
+            last = {"date": _iso(crashes[0].rep["date"]),
+                    "state": "open" if crashes[0].status == diag.PREVIOUS else "fixed"}
+        newest = max((r["date"] for r in reports if r["kind"] != "log"), default=0)
+        if newest > (s.diag_seen or 0):  # abrir la pestaña marca como visto el aviso de crash nuevo
+            s.diag_seen = newest
+            save_settings(s, self._settings_file)
+        return {
+            "ok": True, "scanned": True, "problems": total,
+            "head": t("dg.now_bad", count=total) if total else t("dg.now_ok"),
+            "deck": t("dg.now_bad_deck") if total else t("dg.now_ok_deck"),
+            "groups": groups, "last": last,
+            "previous": [self._diag_info(st) for st in states if st.status == diag.PREVIOUS],
+            "history": [self._diag_info(st) for st in states if st.status in (diag.FIXED, diag.LAUNCHED)],
+        }
+
+    @_never_hang
+    def diag_report(self, name: str) -> dict:
+        """Tarjetas de un informe de «Fallos anteriores» (con acciones) o del «Historial» (sin acciones)."""
+        st = self._diag_states.get(str(name))
+        if st is None:
             return {"ok": False, "message": t("dg.err_report")}
         s = self._settings()
-        try:
-            text = diag.read_text(rep_["path"])
-        except OSError:
-            return {"ok": False, "message": t("dg.err_report")}
-        findings = diag.analyze(text, log=rep_["kind"] == "log")
-        cards = diag.plan_cards(findings, self._results, lookup=self._diag_lookup(s), knowledge=load_knowledge())
-        players = diag.players_in(text)  # para quitarlos también de los extractos y del resumen
-        self._diag_cards[int(report_id)] = (rep_, cards, players)
-        self._diag_actions = {}  # las acciones de un diagnóstico anterior ya no valen
-        out_cards = []
-        for c in cards:
-            acts = []
-            for a in c.actions:
-                aid = f"a{len(self._diag_actions)}"
-                self._diag_actions[aid] = a
-                acts.append({"id": aid, "label": a.label, "primary": a.primary, "type": a.type})
-            out_cards.append({"kind": c.kind, "kicker": c.kicker, "title": c.title, "why": c.why, "note": c.note,
-                              "evidence": [diag.anonymize(e, players=players) for e in c.evidence], "actions": acts})
-        load = {"missing", "version", "platform", "incompatible", "duplicate", "wrong_loader"}
-        live = [c for c in cards if c.kind != "resolved"]  # lo que ya no pasa no cuenta para el título
-        if not cards:
-            head, deck = t("dg.h_none_found"), t("dg.d_none_found")
-        elif not live:
-            head, deck = t("dg.h_resolved"), t("dg.d_resolved")
-        elif rep_["kind"] == "fml" or all(c.kind in load for c in live):
-            head, deck = t("dg.h_load", count=len(live)), t("dg.d_load")
-        elif live[0].kind in ("mixin", "suspect"):
-            head, deck = t("dg.t_suspect", name=live[0].subject), t("dg.d_game")
+        knowledge = load_knowledge()
+        if st.status in (diag.FIXED, diag.LAUNCHED):
+            cards = diag.plan_cards(st.findings, self._results, lookup=lambda modid: None, knowledge=knowledge)
+            for c in cards:
+                c.actions = []
         else:
-            head, deck = live[0].title, t("dg.d_game")
-        return {"ok": True, "head": head, "deck": deck, "name": rep_["name"], "cards": out_cards,
-                "scanned": bool(self._results)}
+            cards = diag.plan_cards(st.findings, self._results, lookup=self._diag_lookup(s), knowledge=knowledge)
+        self._diag_cards[st.rep["name"]] = (st.rep, cards, st.players)
+        return {"ok": True, "cards": [self._diag_card(c, st.players) for c in cards],
+                "reason": st.status if st.status in (diag.FIXED, diag.LAUNCHED) else None,
+                "none_found": not cards}
 
-    def diag_copy(self, report_id) -> dict:
-        """Copia un resumen para pegarlo en el issue del mod, sin usuario de Windows ni de Minecraft."""
-        found = self._diag_cards.get(int(report_id)) if str(report_id).lstrip("-").isdigit() else None
+    def diag_copy(self, name: str) -> dict:
+        """Copia un resumen del informe para pegarlo en el issue del mod, sin usuario de Windows ni de Minecraft."""
+        found = self._diag_cards.get(str(name))
         if found is None:
             return {"ok": False, "message": t("dg.err_report")}
         rep_, cards, players = found
@@ -1364,6 +1400,15 @@ class Api:
         except (OSError, subprocess.SubprocessError):
             return {"ok": False, "message": t("ml.err_clipboard")}
         return {"ok": True}
+
+    def diag_reveal(self, name: str) -> bool:
+        """Abre el Explorador con el informe seleccionado."""
+        st = self._diag_states.get(str(name))
+        if st is None or os.name != "nt" or not Path(st.rep["path"]).is_file():
+            return False
+        subprocess.Popen(["explorer.exe", "/select,", str(Path(st.rep["path"]).resolve())],
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
 
     @_never_hang
     def diag_do(self, action_id: str) -> dict:
@@ -1933,13 +1978,5 @@ class Api:
             return False
         # explorer.exe <carpeta> abre una ventana nueva en esa carpeta y en primer plano
         # (os.startfile puede dejarla detrás de la app).
-        subprocess.Popen(["explorer.exe", str(path.resolve())], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return True
-
-    def diag_open_folder(self) -> bool:
-        """Abre la carpeta crash-reports de la partida del perfil activo."""
-        path = self._game_dir(self._settings()) / "crash-reports"
-        if not path.is_dir() or os.name != "nt":
-            return False
         subprocess.Popen(["explorer.exe", str(path.resolve())], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return True

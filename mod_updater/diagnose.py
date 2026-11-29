@@ -16,6 +16,7 @@ import getpass
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .i18n import t
@@ -45,25 +46,53 @@ def _kind(name: str) -> str:
     return "log" if low.endswith(".log") else "client"
 
 
+_CRASH_DATE = re.compile(r"crash-(\d{4})-(\d{2})-(\d{2})_(\d{2})\.(\d{2})\.(\d{2})")
+
+
+def report_date(name: str, mtime: float) -> float:
+    """Fecha real del fallo: la del nombre del crash report (`crash-2025-06-14_18.02.11-…`); si no
+    la tiene, la del archivo (copiar informes de otro PC cambia la fecha del archivo, no la del nombre)."""
+    m = _CRASH_DATE.search(name)
+    if m:
+        try:
+            return datetime(*map(int, m.groups())).timestamp()
+        except (ValueError, OverflowError, OSError):
+            pass
+    return mtime
+
+
 def list_reports(game_dir: Path) -> list[dict]:
-    """Crash reports (más recientes primero) y después latest.log y debug.log. Solo lectura."""
+    """Crash reports y latest.log, del más reciente al más antiguo por su fecha real. Solo lectura.
+    (debug.log es la misma partida que latest.log con más detalle: no se lista aparte.)"""
     out = []
     crash = Path(game_dir) / "crash-reports"
     try:
         files = [p for p in crash.iterdir() if p.is_file() and p.suffix.lower() == ".txt"] if crash.is_dir() else []
     except OSError:
         files = []
+    log = Path(game_dir) / "logs" / "latest.log"
+    if log.is_file():
+        files.append(log)
     for p in files:
         try:
-            out.append({"path": p, "name": p.name, "kind": _kind(p.name), "mtime": p.stat().st_mtime})
+            mtime = p.stat().st_mtime
         except OSError:  # se borró mientras se listaba
             continue
-    out.sort(key=lambda r: r["mtime"], reverse=True)
-    for name in ("latest.log", "debug.log"):
-        p = Path(game_dir) / "logs" / name
-        if p.is_file():
-            out.append({"path": p, "name": name, "kind": "log", "mtime": p.stat().st_mtime})
+        out.append({"path": p, "name": p.name, "kind": _kind(p.name), "mtime": mtime, "date": report_date(p.name, mtime)})
+    out.sort(key=lambda r: r["date"], reverse=True)
     return out
+
+
+# Señales de que la partida llegó al menú principal o cargó un mundo (no basta con que no haya
+# errores: un log cortado por un cierre forzado tampoco los tiene).
+_LAUNCHED = re.compile(r"SoundEngine/[^\]]*\]: Sound engine started"
+                       r"|Starting integrated minecraft server"
+                       r"|ConnectScreen/[^\]]*\]: Connecting to ")
+
+
+def launched_ok(text: str) -> bool:
+    """¿El log muestra que Minecraft llegó al menú o cargó un mundo?"""
+    return bool(_LAUNCHED.search(text))
 
 
 def read_text(path: Path) -> str:
@@ -246,6 +275,21 @@ class Card:
     note: str = ""
     subject: str = ""  # nombre del mod principal (para el título de la pantalla)
     targets: set = field(default_factory=set)  # modIds que esta tarjeta desactiva o sustituye
+    keys: set = field(default_factory=set)  # qué problema(s) explica: el mismo de la carpeta y de un informe se junta
+
+
+def finding_key(f: "Finding") -> tuple:
+    """Identifica un problema sin depender del texto: "falta X", "A choca con B"..."""
+    first = f.mods[0] if f.mods else ""
+    if f.kind == "missing":
+        return ("missing", f.target)
+    if f.kind == "incompatible":
+        return ("incompatible", frozenset({first, f.target}))
+    if f.kind == "version":
+        return ("version", first, f.target)
+    if f.kind == "wrong_loader":
+        return ("wrong_loader", f.detail.get("file"))
+    return (f.kind, first)
 
 
 def _version_key(text: str) -> tuple:
@@ -262,6 +306,19 @@ def readable_range(text: str) -> str:
     m = re.fullmatch(r"(\S+) or below", text)
     if m:
         return t("dg.range_max", version=m.group(1))
+    if text.startswith(("[", "(")):  # rango de un mods.toml (comprobación de la carpeta)
+        from .versionrange import parse
+        rg = parse(text)
+        if rg is not None and rg.parts and len(rg.parts) == 1:
+            low, low_in, high, high_in = rg.parts[0]
+            if low is not None and low == high:
+                return t("dg.range_exact", version=low)
+            if low is not None and high is None and low_in:
+                return t("dg.range_min", version=low)
+            if low is None and high is not None:
+                return t("dg.range_max", version=high) if high_in else t("dg.range_lt", max=high)
+            if low is not None and high is not None and low_in:
+                return t("dg.range_between", min=low, max=high) if high_in else t("dg.range_below", min=low, max=high)
     return text
 
 
@@ -382,11 +439,16 @@ def plan_cards(findings: list[Finding], results: list, *, lookup, knowledge: dic
 
     cards: list[Card] = []
     done: list[Card] = []  # lo que ya no pasa: sin acciones y al final
+    marked = 0  # tarjetas a las que ya se ha puesto la clave de su hallazgo
     for f in findings:
+        for c in cards[marked:]:
+            c.keys.add(finding_key(prev))
+        marked = len(cards)
+        prev = f
         ev = list(f.evidence)
         why_not = no_longer(f)
         if why_not:
-            done.append(Card("resolved", t("dg.k_resolved"), title_of(f), why_not, ev))
+            done.append(Card("resolved", t("dg.k_resolved"), title_of(f), why_not, ev, keys={finding_key(f)}))
             continue
         if f.kind == "missing":
             needers = [r for m in f.mods for r in by_id.get(m, [])]
@@ -509,6 +571,9 @@ def plan_cards(findings: list[Finding], results: list, *, lookup, knowledge: dic
             if f.kind == "oom":  # cuánta memoria asignar: panel de Análisis (ram.py)
                 c.actions.append(Action("ram", t("dg.act_ram")))
             cards.append(c)
+    if findings:
+        for c in cards[marked:]:
+            c.keys.add(finding_key(findings[-1]))
     return _merge(cards) + done
 
 
@@ -533,6 +598,7 @@ def _merge(cards: list[Card]) -> list[Card]:
         host.why = f"{host.why} {c.why}"
         host.note = " ".join(n for n in (host.note, c.note) if n)
         host.targets |= c.targets
+        host.keys |= c.keys
         host.evidence += [e for e in c.evidence if e not in host.evidence]
         keys = {a.key() for a in host.actions}
         swapped = {fn for a in host.actions if a.type == "swap" for fn in a.files}
@@ -542,4 +608,65 @@ def _merge(cards: list[Card]) -> list[Card]:
     for c in out:
         for i, a in enumerate(c.actions):
             a.primary = i == 0
+    return out
+
+
+# --------------------------------------------------------------------------- estado actual
+
+NOW, PREVIOUS, FIXED, LAUNCHED = "now", "previous", "fixed", "launched"
+
+
+@dataclass
+class ReportState:
+    """Un informe clasificado para la pestaña Diagnóstico."""
+    rep: dict  # entrada de list_reports
+    findings: list
+    players: set
+    status: str  # NOW (después del último cambio y aún aplica) | PREVIOUS | FIXED | LAUNCHED (arrancó bien después)
+
+
+def classify_reports(reports: list[dict], results: list, *, changed: float, knowledge: dict,
+                     read=read_text) -> list[ReportState]:
+    """Clasifica los informes con la revisión actual (sin red).
+
+    - Lo que dice ya no pasa con los mods de ahora → FIXED.
+    - Hay un latest.log posterior que muestra que el juego llegó al menú o cargó un mundo → LAUNCHED.
+    - Si no, aún aplica: NOW si es posterior al último cambio de la carpeta de mods; si no, PREVIOUS.
+    latest.log solo cuenta como fallo si tiene algo que señalar y no llegó al menú ni a un mundo."""
+    texts: dict = {}
+
+    def text_of(rep: dict) -> str | None:
+        if rep["name"] not in texts:
+            try:
+                texts[rep["name"]] = read(rep["path"])
+            except OSError:
+                texts[rep["name"]] = None
+        return texts[rep["name"]]
+
+    log = next((r for r in reports if r["kind"] == "log"), None)
+    log_ok_at = None  # fecha del latest.log si llegó al menú o a un mundo
+    if log is not None:
+        text = text_of(log)
+        if text is not None and launched_ok(text):
+            log_ok_at = log["date"]
+    out: list[ReportState] = []
+    for rep in reports:
+        text = text_of(rep)
+        if text is None:
+            continue
+        is_log = rep["kind"] == "log"
+        if is_log and log_ok_at is not None:
+            continue  # la última partida arrancó: no es un fallo
+        findings = analyze(text, log=is_log)
+        if is_log and not findings:
+            continue
+        cards = plan_cards(findings, results, lookup=lambda modid: None, knowledge=knowledge)
+        live = [c for c in cards if c.kind != "resolved"]
+        if cards and not live:
+            status = FIXED
+        elif log_ok_at is not None and log_ok_at > rep["date"]:
+            status = LAUNCHED
+        else:
+            status = NOW if rep["date"] > changed else PREVIOUS
+        out.append(ReportState(rep, findings, players_in(text), status))
     return out

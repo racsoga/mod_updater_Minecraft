@@ -1928,7 +1928,9 @@ function wireRecover() {
 
 /* ================================================================ diagnóstico */
 
-let DG = { reports: [], current: null, seq: 0, scanning: false, inline: false };  // scanning: revisión de mods en marcha; inline: pedida desde Diagnóstico
+// scanning: revisión de mods en marcha; inline: pedida desde Diagnóstico; seq: la última carga del estado;
+// more: listas de informes antiguos desplegadas más allá de los 30 días.
+let DG = { scanning: false, inline: false, seq: 0, more: { prev: false, hist: false }, lists: { prev: [], hist: [] } };
 
 // Aviso de crash report nuevo: punto en la pestaña y aviso en Mis mods (con enlace a Diagnóstico).
 async function checkDiagNew() {
@@ -1942,51 +1944,145 @@ async function checkDiagNew() {
   $("#dg-new-go").addEventListener("click", () => openTab("diag"));
 }
 
+// Fecha de un informe: con el año solo si no es el actual ("28 nov, 13:58" / "14 jun 2025, 18:02").
 function formatDateTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
-  return d.toLocaleString(document.documentElement.lang || undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const opts = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return d.toLocaleString(document.documentElement.lang || undefined, opts);
 }
 
-// keep: nombre del informe que se estaba viendo («Volver a revisar»); focus: el título al acabar.
-async function openDiag(opts = {}) {
+function formatDay(iso) {
+  const d = new Date(iso);
+  const opts = { day: "numeric", month: "short" };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return d.toLocaleDateString(document.documentElement.lang || undefined, opts);
+}
+
+const DG_RECENT_DAYS = 30;  // los informes antiguos más viejos que esto, tras "Ver más"
+
+async function openDiag() {
   show("diag");
   $("#tab-diag-dot").hidden = true;
   $("#dg-new-notice")?.remove();
-  const res = await api().diag_reports(typeof opts.keep === "string" ? opts.keep : null);
-  DG.reports = res.reports || [];
+  await loadDiag({ focus: false });
+}
+
+// Estado actual (api.diag_state): título, tarjetas de lo que pasa ahora y los informes antiguos plegados.
+async function loadDiag({ focus = false } = {}) {
+  const seq = ++DG.seq;
   const pending = await api().bisect_status();
   $("#dg-bisect-resume").hidden = !(pending && pending.active);
-  const empty = !DG.reports.length;
-  // Sin informes queda solo «Volver a revisar»: un crash nuevo aparece sin salir de la pestaña.
-  $("#dg-source").hidden = false;
-  for (const id of ["#dg-report", "#dg-meta", "#dg-open-folder"]) $(id).hidden = empty;
-  $("#dg-foot").hidden = empty;
-  $("#dg-need-scan").hidden = empty || res.scanned || DG.scanning;
-  $("#dg-unclear").hidden = empty;
-  if (!opts.keepStatus) dgStatus(DG.scanning ? t(DG.inline ? "dg.checking" : "dg.wait_scan") : "");
-  $("#dg-recheck").disabled = DG.inline;
-  if (empty) {
-    DG.current = null;
-    $("#dg-title").textContent = t("dg.empty_title");
-    $("#dg-deck").textContent = t("dg.empty_deck");
-    $("#dg-meta").textContent = "";
-    $("#dg-list").innerHTML = "";
-  } else {
-    $("#dg-report").innerHTML = DG.reports.map((r, i) => `<option value="${r.id}">${esc(reportLabel(r, i === 0))}</option>`).join("");
-    const sel = DG.reports.some(r => r.id === res.selected) ? res.selected : DG.reports[0].id;
-    $("#dg-report").value = String(sel);
-    await runDiag(sel);
+  if (DG.scanning) {  // la revisión de mods aún no ha acabado: el estado se calcula al terminar
+    renderDiagWaiting();
+    dgStatus(t(DG.inline ? "dg.checking" : "dg.now_wait"));
+    $("#dg-recheck").disabled = DG.inline;
+    return;
   }
-  if (opts.focus && !$("#screen-diag").hidden) $("#dg-title").focus({ preventScroll: true });
+  const res = await api().diag_state();
+  if (seq !== DG.seq) return;  // otra carga más nueva ya está en marcha
+  if (!res.scanned) { renderDiagWaiting(); return; }
+  $("#dg-lede").classList.toggle("ok", res.problems === 0);
+  $("#dg-lede").classList.toggle("bad", res.problems > 0);
+  $("#dg-title").textContent = res.head;
+  $("#dg-deck").textContent = res.deck;
+  const last = res.last;
+  const lastLine = last && (last.state === "open" || res.problems === 0)
+    ? t(last.state === "open" ? "dg.last_open" : "dg.last_fixed", { date: formatDay(last.date) }) : "";
+  $("#dg-last").textContent = lastLine;
+  $("#dg-last").hidden = !lastLine;
+  $("#dg-list").innerHTML = res.groups.map(groupHtml).join("");
+  DG.lists = { prev: res.previous, hist: res.history };
+  renderOldReports("prev", res.previous);
+  renderOldReports("hist", res.history);
+  $("#dg-recheck").disabled = false;
+  dgStatus(t("dg.checked", { time: new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" }) }));
+  if (focus && !$("#screen-diag").hidden) $("#dg-title").focus({ preventScroll: true });
+}
+
+function renderDiagWaiting() {
+  $("#dg-lede").classList.remove("ok", "bad");
+  $("#dg-title").textContent = t("dg.now_wait");
+  $("#dg-deck").textContent = t("dg.now_wait_deck");
+  $("#dg-last").hidden = true;
+  $("#dg-list").innerHTML = "";
+  $("#dg-prev").hidden = $("#dg-hist").hidden = true;
+}
+
+function cardHtml(c) {
+  const kick = c.kind === "mixin" || c.kind === "suspect" ? " likely" : c.kind === "resolved" ? " resolved" : "";
+  return `<article class="dg-card${c.kind === "resolved" ? " resolved" : ""}">
+      <span class="dg-kicker${kick}">${esc(c.kicker)}</span>
+      <h3>${esc(c.title)}</h3>
+      <p class="dg-why">${esc(c.why)}</p>
+      ${c.evidence.length ? `<div class="dg-evidence" role="group" aria-label="${esc(t("dg.evidence_label"))}">${c.evidence.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
+      ${c.note ? `<p class="dg-note">${esc(c.note)}</p>` : ""}
+      ${c.actions.length ? `<div class="dg-actions">${c.actions.map(a => `<button class="${a.primary ? "btn-primary" : "btn-secondary"}" type="button" data-dg="${esc(a.id)}">${esc(a.label)}</button>`).join("")}</div>` : ""}
+    </article>`;
+}
+
+// Pie de un fallo concreto: copiar su resumen, verlo en su carpeta y buscar el culpable por mitades.
+function reportFootHtml(id) {
+  return `<div class="dg-foot">
+      <button class="btn-small" type="button" data-dg-copy="${esc(id)}">${esc(t("dg.copy"))}</button>
+      <button class="btn-small" type="button" data-dg-reveal="${esc(id)}">${esc(t("dg.show_file"))}</button>
+      <p class="dg-unclear">${esc(t("bs.unclear"))} <button class="linkbtn" type="button" data-dg-bisect>${esc(t("bs.link"))}</button></p>
+      <p class="an-hint" data-dg-hint>${esc(t("dg.honest"))}</p>
+    </div>`;
+}
+
+function noCauseHtml() {
+  return `<article class="dg-card"><h3>${esc(t("dg.h_none_found"))}</h3><p class="dg-why">${esc(t("dg.d_none_found"))}</p></article>`;
+}
+
+function groupHtml(g) {
+  if (g.origin === "folder") {
+    return `<section class="dg-group"><p class="dg-origin">${esc(t("dg.from_folder"))}</p>${g.cards.map(cardHtml).join("")}</section>`;
+  }
+  const r = g.report;
+  const origin = r.kind === "log" ? t("dg.from_launch", { date: formatDateTime(r.date) }) : t("dg.from_report", { date: formatDateTime(r.date) });
+  return `<section class="dg-group" data-report="${esc(r.id)}"><p class="dg-origin">${esc(origin)}</p>
+      ${g.cards.length ? g.cards.map(cardHtml).join("") : noCauseHtml()}${reportFootHtml(r.id)}</section>`;
+}
+
+// "Fallos anteriores" y "Historial": plegados, de más reciente a más antiguo, los últimos 30 días
+// y "Ver más" para el resto. Cada informe se lee al desplegarlo.
+function renderOldReports(which, list) {
+  const box = $(`#dg-${which}`);
+  box.hidden = !list.length;
+  $(`#dg-${which}-sum`).textContent = t(which === "prev" ? "dg.prev_title" : "dg.hist_title", { n: list.length });
+  const since = Date.now() - DG_RECENT_DAYS * 86400000;
+  const recent = list.filter(r => new Date(r.date).getTime() >= since);
+  const shown = DG.more[which] ? list : recent;
+  const rest = list.length - shown.length;
+  $(`#dg-${which}-list`).innerHTML = shown.map(r => `<details class="dg-report" data-report="${esc(r.id)}" data-which="${which}">
+      <summary><span class="dg-report-date">${esc(formatDateTime(r.date))}</span> · ${esc(t(`dg.kind_${r.kind}`))}${
+        r.reason ? ` <span class="dg-report-why">${esc(t(r.reason === "launched" ? "dg.why_launched" : "dg.k_resolved"))}</span>` : ""}</summary>
+      <div class="dg-report-body"><p class="cl-loading">${esc(t("dg.loading"))}</p></div>
+    </details>`).join("")
+    + (rest ? `<button class="btn-small dg-more" type="button" data-dg-more="${which}">${esc(t("dg.more", { n: rest }))}</button>` : "");
+}
+
+async function loadOldReport(det) {
+  if (det.dataset.loaded) return;
+  det.dataset.loaded = "1";
+  const body = det.querySelector(".dg-report-body");
+  const res = await api().diag_report(det.dataset.report);
+  if (!res.ok) { body.innerHTML = `<p class="cl-error">${esc(res.message)}</p>`; delete det.dataset.loaded; return; }
+  const cards = res.cards.length ? res.cards.map(cardHtml).join("") : noCauseHtml();
+  // Del Historial: lo resuelto, sin acciones. De Fallos anteriores: con acciones y su pie.
+  body.innerHTML = det.dataset.which === "hist"
+    ? (res.reason === "launched" ? `<p class="dg-note">${esc(t("dg.why_launched"))}</p>` : "") + cards
+    : cards + reportFootHtml(det.dataset.report);
 }
 
 function dgStatus(text) {
   $("#dg-status").textContent = text || "";
 }
 
-// «Volver a revisar»: revisa los mods sin salir de aquí (el diagnóstico depende de qué hay instalado)
-// y, al acabar (onResults), vuelve a leer los informes y analiza otra vez el elegido (o el nuevo).
+// «Volver a revisar»: revisa los mods sin salir de aquí y, al acabar (onResults), rehace el estado
+// actual (comprobación de la carpeta y logs nuevos). Ese es el "informe nuevo".
 async function recheckDiag() {
   const btn = $("#dg-recheck");
   btn.disabled = true;
@@ -2002,41 +2098,9 @@ async function recheckDiag() {
   DG.scanning = true;
 }
 
-// Con la revisión de mods nueva: lista de informes otra vez y el mismo informe analizado de nuevo.
+// Con la revisión de mods nueva: el estado actual otra vez.
 async function refreshDiag(asked) {
-  const cur = DG.reports.find(r => r.id === DG.current);
-  await openDiag({ keep: cur ? cur.name : null, focus: asked, keepStatus: true });
-  dgStatus(t("dg.checked", { time: new Date().toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" }) }));
-}
-
-function reportLabel(r, latest) {
-  const when = r.kind === "log" ? r.name : formatDateTime(r.date);
-  return `${when} · ${t(`dg.kind_${r.kind}`)}${latest ? ` ${t("dg.latest")}` : ""}`;
-}
-
-async function runDiag(id) {
-  DG.current = id;
-  const seq = ++DG.seq;
-  const r = DG.reports.find(x => x.id === id);
-  $("#dg-meta").textContent = r ? r.name : "";
-  $("#dg-title").textContent = t("dg.loading");
-  $("#dg-deck").textContent = "";
-  $("#dg-list").innerHTML = `<p class="cl-loading">${esc(t("dg.loading"))}</p>`;
-  const res = await api().diag_run(id);
-  if (seq !== DG.seq) return;  // se eligió otro informe mientras se leía
-  if (!res.ok) { $("#dg-list").innerHTML = `<p class="cl-error">${esc(res.message)}</p>`; return; }
-  $("#dg-title").textContent = res.head;
-  $("#dg-deck").textContent = res.deck;
-  $("#dg-need-scan").hidden = res.scanned;
-  const kick = c => (c.kind === "mixin" || c.kind === "suspect" ? " likely" : c.kind === "resolved" ? " resolved" : "");
-  $("#dg-list").innerHTML = res.cards.map(c => `<article class="dg-card${c.kind === "resolved" ? " resolved" : ""}">
-      <span class="dg-kicker${kick(c)}">${esc(c.kicker)}</span>
-      <h3>${esc(c.title)}</h3>
-      <p class="dg-why">${esc(c.why)}</p>
-      ${c.evidence.length ? `<div class="dg-evidence" role="group" aria-label="${esc(t("dg.evidence_label"))}">${c.evidence.map(l => `<div>${esc(l)}</div>`).join("")}</div>` : ""}
-      ${c.note ? `<p class="dg-note">${esc(c.note)}</p>` : ""}
-      ${c.actions.length ? `<div class="dg-actions">${c.actions.map(a => `<button class="${a.primary ? "btn-primary" : "btn-secondary"}" type="button" data-dg="${esc(a.id)}">${esc(a.label)}</button>`).join("")}</div>` : ""}
-    </article>`).join("");
+  await loadDiag({ focus: asked });
 }
 
 async function diagAction(btn) {
@@ -2058,8 +2122,32 @@ async function diagAction(btn) {
   }
   if (res.rows && res.rows.length && res.total !== undefined) { startApplyRows(res.rows); return; }
   // Activar/desactivar: hecho al momento. Se revisan los mods sin salir de aquí (Mis mods lo
-  // refleja) y, al acabar, se analiza otra vez el mismo informe con la revisión nueva.
+  // refleja) y, al acabar, se rehace el estado actual con la revisión nueva.
   recheckDiag();
+}
+
+async function diagClick(e) {
+  const act = e.target.closest("[data-dg]");
+  if (act) { diagAction(act); return; }
+  const copy = e.target.closest("[data-dg-copy]");
+  if (copy) {
+    const res = await api().diag_copy(copy.dataset.dgCopy);
+    const hint = copy.closest(".dg-foot").querySelector("[data-dg-hint]");
+    hint.textContent = res.ok ? t("dg.copied") : res.message;
+    return;
+  }
+  const reveal = e.target.closest("[data-dg-reveal]");
+  if (reveal) { api().diag_reveal(reveal.dataset.dgReveal); return; }
+  if (e.target.closest("[data-dg-bisect]")) { openBisect(); return; }
+  const more = e.target.closest("[data-dg-more]");
+  if (more) {
+    const which = more.dataset.dgMore;
+    DG.more[which] = true;
+    const before = $(`#dg-${which}-list`).querySelectorAll(".dg-report").length;
+    renderOldReports(which, DG.lists[which]);
+    // El foco pasa al primer informe que acaba de aparecer (el botón ya no está).
+    $(`#dg-${which}-list`).querySelectorAll(".dg-report > summary")[before]?.focus();
+  }
 }
 
 /* ---------------------------------------------------------------- búsqueda por mitades */
@@ -2194,7 +2282,6 @@ function renderBisectAborted(message) {
 }
 
 function wireBisect() {
-  $("#dg-bisect").addEventListener("click", openBisect);
   $("#dg-bisect-continue").addEventListener("click", openBisect);
   $("#bs-back").addEventListener("click", openDiag);
   $("#bs-start").addEventListener("click", async () => {
@@ -2290,15 +2377,12 @@ function wireDiag() {
   wireBisect();
   $("#sv-compare").addEventListener("click", serverCompare);
   $("#mg-check").addEventListener("click", migrateCheck);
-  $("#dg-report").addEventListener("change", e => runDiag(Number(e.target.value)));
   $("#dg-recheck").addEventListener("click", recheckDiag);
-  $("#dg-list").addEventListener("click", e => { const b = e.target.closest("[data-dg]"); if (b) diagAction(b); });
-  $("#dg-open-folder").addEventListener("click", () => api().diag_open_folder());
-  $("#dg-scan").addEventListener("click", recheckDiag);
-  $("#dg-copy").addEventListener("click", async () => {
-    const res = await api().diag_copy(DG.current);
-    $("#dg-hint").textContent = res.ok ? t("dg.copied") : res.message;
-  });
+  $("#screen-diag").addEventListener("click", diagClick);
+  // "toggle" no burbujea: se escucha en captura para leer cada informe antiguo al desplegarlo.
+  $("#screen-diag").addEventListener("toggle", e => {
+    if (e.target.matches?.(".dg-report") && e.target.open) loadOldReport(e.target);
+  }, true);
 }
 
 /* ================================================================ nuevas versiones de la app */

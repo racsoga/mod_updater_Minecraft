@@ -77,10 +77,26 @@ def test_list_reports_newest_first_and_logs(tmp_path):
         os.utime(p, (1_700_000_000 + i * 100, 1_700_000_000 + i * 100))
     (game / "crash-reports" / "notas.md").write_text("x", encoding="utf-8")
     (game / "logs" / "latest.log").write_text("x", encoding="utf-8")
+    (game / "logs" / "debug.log").write_text("x", encoding="utf-8")  # misma partida que latest.log
+    old = game / "logs" / "latest.log"
+    os.utime(old, (1_690_000_000, 1_690_000_000))  # 2023: el más antiguo
     reps = list_reports(game)
+    # Por la fecha real (la del nombre), aunque la del archivo diga 2023 (informes copiados).
     assert [r["name"] for r in reps] == ["crash-2026-11-24_12.08.00-client.txt", "crash-2026-11-22_18.08.26-fml.txt", "latest.log"]
     assert [r["kind"] for r in reps] == ["client", "fml", "log"]
+    from datetime import datetime
+    assert datetime.fromtimestamp(reps[0]["date"]).strftime("%Y-%m-%d %H:%M") == "2026-11-24 12:08"
     assert list_reports(tmp_path / "no-existe") == []
+
+
+def test_launched_ok_needs_menu_or_world():
+    from mod_updater.diagnose import launched_ok
+    menu = "[29nov2026 17:29:41.213] [Render thread/INFO] [net.minecraft.client.sounds.SoundEngine/SOUNDS]: Sound engine started\n"
+    world = "[29nov2026 17:31:34.013] [Server thread/INFO] [net.minecraft.client.server.IntegratedServer/]: Starting integrated minecraft server version 1.21.1\n"
+    server = "[29nov2026 17:31:34.013] [Render thread/INFO] [net.minecraft.client.gui.screens.ConnectScreen/]: Connecting to mc.example.org, 25565\n"
+    assert launched_ok(menu) and launched_ok(world) and launched_ok(server)
+    # Sin errores pero sin llegar al menú (p. ej. cerrado a mitad de la carga): no cuenta.
+    assert not launched_ok("[29nov2026 17:29:29.082] [Render thread/INFO] [ReloadableResourceManager/]: Reloading ResourceManager\n")
 
 
 def test_read_text_keeps_only_the_end_of_huge_logs(tmp_path):

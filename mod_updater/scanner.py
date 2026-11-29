@@ -22,7 +22,10 @@ from pathlib import Path
 from .i18n import t
 from .murmur2 import curseforge_fingerprint, murmur2_chunks, normalize
 
-CACHE_VERSION = 5  # 2: añade loader y mc_range; 3: requires y side; 4: optional; 5: incompatible y packages
+CACHE_VERSION = 6  # 2: añade loader y mc_range; 3: requires y side; 4: optional; 5: incompatible y packages;
+# 6: rangos de dependencias e incompatibilidades, jar-in-jar ("provides") y type por defecto "required".
+# De una caché más vieja se aprovechan los hashes (lo lento) y solo se vuelven a leer los metadatos.
+HASH_KEYS = ("sha1", "sha512", "cf_fingerprint")
 
 # Dependencias que no son mods (el juego, el cargador, Java): no cuentan como "requeridas".
 _PLATFORM_IDS = {"minecraft", "neoforge", "forge", "java", "fabricloader", "fabric", "quilt_loader"}
@@ -47,6 +50,10 @@ class ModFile:
     incompatible: list[str] = field(default_factory=list)  # modIds que declara incompatibles
     packages: list[str] = field(default_factory=list)  # paquetes Java del jar (para el diagnóstico)
     side: str | None = None  # "client" / "server" / "both" si el jar lo declara (Fabric)
+    # Para comprobar la carpeta sin abrir el juego (health.py):
+    requires_ranges: dict = field(default_factory=dict)  # modId obligatorio → rango de versiones
+    incompatible_ranges: dict = field(default_factory=dict)  # modId incompatible → rango
+    provides: dict = field(default_factory=dict)  # modIds que trae dentro (jar-in-jar, "provides") → versión
 
     @property
     def display_name(self) -> str:
@@ -109,7 +116,16 @@ def compute_hashes(data: bytes) -> dict:
 _MANIFEST_VERSION = re.compile(r"^Implementation-Version:\s*(.+)$", re.MULTILINE)
 
 
-def _fabric_metadata(jar: zipfile.ZipFile) -> dict:
+def _fabric_range(value) -> str | None:
+    """Rango de Fabric: texto o lista de alternativas (se juntan con «||»)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and value and all(isinstance(v, str) for v in value):
+        return " || ".join(value)
+    return None
+
+
+def _fabric_metadata(jar: zipfile.ZipFile, depth: int = 0) -> dict:
     try:
         data = json.loads(jar.read("fabric.mod.json").decode("utf-8", errors="replace"))
     except (ValueError, KeyError):
@@ -117,19 +133,68 @@ def _fabric_metadata(jar: zipfile.ZipFile) -> dict:
     if not isinstance(data, dict):
         return {"loader": "fabric"}
     depends = data.get("depends") if isinstance(data.get("depends"), dict) else {}
-    mc = depends.get("minecraft")
+    breaks = data.get("breaks") if isinstance(data.get("breaks"), dict) else {}  # "conflicts" es solo un aviso
+    mc = _fabric_range(depends.get("minecraft"))
     env = data.get("environment")
+    provides = {p: "" for p in data.get("provides") or [] if isinstance(p, str)}
+    nested = [j.get("file") for j in data.get("jars") or [] if isinstance(j, dict) and isinstance(j.get("file"), str)]
+    provides.update(_nested_ids(jar, nested, depth))
     return {
         "loader": "fabric",
         "mod_id": data.get("id"),
         "mod_name": data.get("name"),
         "version": data.get("version") if isinstance(data.get("version"), str) else None,
-        "mc_range": mc if isinstance(mc, str) else None,
+        "mc_range": mc,
         "requires": [k for k in depends if k not in _PLATFORM_IDS],
         "optional": [k for key in ("recommends", "suggests") if isinstance(data.get(key), dict)
                      for k in data[key] if k not in _PLATFORM_IDS],
         "side": {"client": "client", "server": "server", "*": "both"}.get(env) if isinstance(env, str) else None,
+        "requires_ranges": {k: r for k, v in depends.items() if k not in _PLATFORM_IDS
+                            for r in [_fabric_range(v)] if r is not None},
+        "incompatible": [k for k in breaks if k not in _PLATFORM_IDS],
+        "incompatible_ranges": {k: r for k, v in breaks.items() for r in [_fabric_range(v)] if r is not None},
+        "provides": provides,
     }
+
+
+MAX_NESTED_DEPTH = 3
+MAX_NESTED_BYTES = 64 * 1024 * 1024  # un jar interno más grande no se abre (solo se buscan sus modIds)
+
+
+def _nested_ids(jar: zipfile.ZipFile, paths: list[str], depth: int) -> dict:
+    """modIds (→ versión) de los jars que trae dentro un jar (jar-in-jar), y los de dentro de esos."""
+    out: dict = {}
+    if depth >= MAX_NESTED_DEPTH:
+        return out
+    import io
+    for path in paths:
+        try:
+            info = jar.getinfo(path)
+            if info.file_size > MAX_NESTED_BYTES:
+                continue
+            with zipfile.ZipFile(io.BytesIO(jar.read(path))) as inner:
+                meta = read_metadata(inner, depth + 1)
+        except (KeyError, zipfile.BadZipFile, OSError, ValueError, RuntimeError):
+            continue  # un jar interno dañado o cifrado no impide leer el resto
+        version = meta.get("version") or ""
+        for m in [meta.get("mod_id"), *meta.get("extra_mod_ids", [])]:
+            if m:
+                out.setdefault(m, version)
+        for m, v in (meta.get("provides") or {}).items():
+            out.setdefault(m, v)
+    return out
+
+
+def _jarjar_paths(jar: zipfile.ZipFile, names: set) -> list[str]:
+    """Jars internos que declara NeoForge/Forge en META-INF/jarjar/metadata.json."""
+    if "META-INF/jarjar/metadata.json" not in names:
+        return []
+    try:
+        data = json.loads(jar.read("META-INF/jarjar/metadata.json").decode("utf-8", errors="replace"))
+    except (ValueError, KeyError):
+        return []
+    jars = data.get("jars") if isinstance(data, dict) else None
+    return [j["path"] for j in jars or [] if isinstance(j, dict) and isinstance(j.get("path"), str)]
 
 
 def _mc_range(data: dict, mod_id: str | None) -> str | None:
@@ -144,37 +209,53 @@ def _mc_range(data: dict, mod_id: str | None) -> str | None:
     return None
 
 
-def _toml_deps(data: dict) -> tuple[list[str], list[str]]:
-    """(obligatorios, opcionales) de [[dependencies.*]]. NeoForge: type="required"/"optional";
-    Forge: mandatory=true/false. No cuentan "incompatible" ni "discouraged"."""
-    required: list[str] = []
-    optional: list[str] = []
+def _dep_kind(d: dict, neoforge: bool) -> str | None:
+    """required / optional / incompatible, o None (discouraged y lo que no se entiende).
+    NeoForge: `type`, que si falta vale "required". Forge: `mandatory=true/false`."""
+    if "type" in d:
+        kind = str(d.get("type")).lower()
+        return kind if kind in ("required", "optional", "incompatible") else None
+    if d.get("mandatory") is True:
+        return "required"
+    if d.get("mandatory") is False:
+        return "optional"
+    return "required" if neoforge else None
+
+
+def _toml_dep_list(data: dict, neoforge: bool):
     deps = data.get("dependencies") or {}
     for group in deps.values() if isinstance(deps, dict) else []:
         for d in group if isinstance(group, list) else []:
-            if not isinstance(d, dict) or not isinstance(d.get("modId"), str) or d["modId"] in _PLATFORM_IDS:
-                continue
-            kind = str(d.get("type", "")).lower()
-            if kind == "required" or d.get("mandatory") is True:
-                target = required
-            elif kind == "optional" or d.get("mandatory") is False:
-                target = optional
-            else:
-                continue
-            if d["modId"] not in target:
-                target.append(d["modId"])
+            if isinstance(d, dict) and isinstance(d.get("modId"), str):
+                kind = _dep_kind(d, neoforge)
+                if kind is not None:
+                    rng = d.get("versionRange")
+                    yield d["modId"], kind, rng if isinstance(rng, str) else "*", str(d.get("side", "BOTH")).upper()
+
+
+def _toml_deps(data: dict, neoforge: bool = False) -> tuple[list[str], list[str]]:
+    """(obligatorios, opcionales) de [[dependencies.*]]. No cuentan "incompatible" ni "discouraged"."""
+    required: list[str] = []
+    optional: list[str] = []
+    for mod_id, kind, _, _ in _toml_dep_list(data, neoforge):
+        target = required if kind == "required" else optional if kind == "optional" else None
+        if target is not None and mod_id not in _PLATFORM_IDS and mod_id not in target:
+            target.append(mod_id)
     return required, [m for m in optional if m not in required]
 
 
-def _incompatible(data: dict) -> list[str]:
-    out: list[str] = []
-    deps = data.get("dependencies") or {}
-    for group in deps.values() if isinstance(deps, dict) else []:
-        for d in group if isinstance(group, list) else []:
-            if isinstance(d, dict) and isinstance(d.get("modId"), str) and str(d.get("type", "")).lower() == "incompatible":
-                if d["modId"] not in out:
-                    out.append(d["modId"])
+def _toml_ranges(data: dict, neoforge: bool, kind: str) -> dict:
+    """modId → rango de las dependencias de ese tipo que cuentan en el juego (no las de side="SERVER")."""
+    out: dict = {}
+    for mod_id, k, rng, side in _toml_dep_list(data, neoforge):
+        if k == kind and mod_id not in _PLATFORM_IDS and side != "SERVER":
+            out.setdefault(mod_id, rng)
     return out
+
+
+def _incompatible(data: dict, neoforge: bool = False) -> list[str]:
+    """Solo type="incompatible" (no "discouraged", que NeoForge deja cargar con un aviso)."""
+    return list(_toml_ranges(data, neoforge, "incompatible"))
 
 
 MAX_PACKAGES = 40
@@ -205,22 +286,28 @@ def _packages(names) -> list[str]:
     return out[:MAX_PACKAGES]
 
 
-def _own_deps(data: dict, mods: list) -> dict:
+def _own_deps(data: dict, mods: list, neoforge: bool = False) -> dict:
     own = {x.get("modId") for x in mods if isinstance(x, dict)}  # un jar puede traer varios mods
-    required, optional = _toml_deps(data)
-    return {"requires": [m for m in required if m not in own], "optional": [m for m in optional if m not in own]}
+    required, optional = _toml_deps(data, neoforge)
+    return {"requires": [m for m in required if m not in own], "optional": [m for m in optional if m not in own],
+            "requires_ranges": {m: r for m, r in _toml_ranges(data, neoforge, "required").items() if m not in own},
+            "incompatible_ranges": _toml_ranges(data, neoforge, "incompatible")}
 
 
-def read_metadata(jar: zipfile.ZipFile) -> dict:
-    """Lee modId, nombre, versión, loader y rango de Minecraft del jar."""
+def read_metadata(jar: zipfile.ZipFile, depth: int = 0) -> dict:
+    """Lee modId, nombre, versión, loader y rango de Minecraft del jar, y los modIds que trae dentro."""
     names = set(jar.namelist())
     toml_name = next(
         (n for n in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml") if n in names),
         None,
     )
     if toml_name is None:
-        return _fabric_metadata(jar) if "fabric.mod.json" in names else {}
+        if "fabric.mod.json" in names:
+            return _fabric_metadata(jar, depth)
+        nested = _nested_ids(jar, _jarjar_paths(jar, names), depth)
+        return {"provides": nested} if nested else {}
     loader = "neoforge" if toml_name.startswith("META-INF/neoforge") else "forge"
+    neoforge = loader == "neoforge"
 
     try:
         raw = jar.read(toml_name).decode("utf-8", errors="replace")
@@ -230,7 +317,8 @@ def read_metadata(jar: zipfile.ZipFile) -> dict:
 
     mods = data.get("mods") or []
     if not isinstance(mods, list) or not mods or not isinstance(mods[0], dict):
-        return {"loader": loader}
+        nested = _nested_ids(jar, _jarjar_paths(jar, names), depth)
+        return {"loader": loader, "provides": nested} if nested else {"loader": loader}
     first = mods[0]
     version = first.get("version")
 
@@ -250,9 +338,10 @@ def read_metadata(jar: zipfile.ZipFile) -> dict:
         "version": version if isinstance(version, str) else None,
         "extra_mod_ids": [m.get("modId") for m in mods[1:] if isinstance(m, dict) and m.get("modId")],
         "mc_range": _mc_range(data, first.get("modId")),
-        "incompatible": _incompatible(data),
-        "packages": _packages(names),
-        **_own_deps(data, mods),
+        "incompatible": _incompatible(data, neoforge),
+        "packages": _packages(names) if depth == 0 else [],
+        "provides": _nested_ids(jar, _jarjar_paths(jar, names), depth),
+        **_own_deps(data, mods, neoforge),
     }
 
 
@@ -300,15 +389,21 @@ def detect_environment(mods: list["ModFile"]) -> tuple[str | None, str | None]:
 # --------------------------------------------------------------------------- caché
 
 def _load_cache(cache_path: Path | None) -> dict:
+    """Entradas de la caché. Las de una versión anterior traen solo los hashes (sin "loader" ni
+    demás metadatos): `scan_folder` vuelve a leer los metadatos del jar, que es rápido."""
     if cache_path is None or not cache_path.exists():
         return {}
     try:
         data = json.loads(cache_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
-    if data.get("version") != CACHE_VERSION:
+    entries = data.get("entries", {})
+    if not isinstance(entries, dict):
         return {}
-    return data.get("entries", {})
+    if data.get("version") == CACHE_VERSION:
+        return entries
+    return {k: {h: v[h] for h in HASH_KEYS} | {"_old": True}
+            for k, v in entries.items() if isinstance(v, dict) and all(h in v for h in HASH_KEYS)}
 
 
 def _save_cache(cache_path: Path | None, entries: dict) -> None:
@@ -364,6 +459,13 @@ def scan_folder(
             name = path.name[: -len(DISABLED_SUFFIX)] if path.name.lower().endswith(DISABLED_SUFFIX) else path.name
             key = f"{name}|{st.st_size}|{st.st_mtime_ns}"
             info = cache.get(key)
+            if info is not None and info.get("_old"):
+                info = {h: info[h] for h in HASH_KEYS}
+                try:
+                    with zipfile.ZipFile(path) as jar:
+                        info.update(read_metadata(jar))
+                except zipfile.BadZipFile:
+                    pass
             if info is None:
                 if progress:
                     progress(path)
@@ -392,6 +494,9 @@ def scan_folder(
                 incompatible=info.get("incompatible", []),
                 packages=info.get("packages", []),
                 side=info.get("side"),
+                requires_ranges=info.get("requires_ranges", {}),
+                incompatible_ranges=info.get("incompatible_ranges", {}),
+                provides=info.get("provides", {}),
             )
         )
 

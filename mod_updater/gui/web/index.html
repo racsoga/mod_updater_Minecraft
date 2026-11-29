@@ -213,28 +213,30 @@
 
   <!-- ============================================ Diagnóstico -->
   <section class="screen" id="screen-diag" hidden>
-    <div class="lede" aria-live="polite">
+    <!-- Estado actual: la carpeta de mods comprobada ahora y los fallos posteriores al último cambio. -->
+    <div class="lede dg-lede" id="dg-lede" aria-live="polite">
       <h2 id="dg-title" tabindex="-1"></h2>
       <p id="dg-deck"></p>
     </div>
-    <div class="dg-source" id="dg-source" hidden>
-      <label class="sr-only" for="dg-report" data-i18n="dg.report_label"></label>
-      <select class="select" id="dg-report"></select>
+    <div class="dg-source">
       <button class="btn-small" type="button" id="dg-recheck" data-i18n="dg.recheck"></button>
       <span class="dg-meta" id="dg-status" role="status"></span>
-      <span class="dg-meta" id="dg-meta"></span>
-      <button class="btn-small" type="button" id="dg-open-folder" data-i18n="dg.open_folder"></button>
     </div>
-    <p class="ex-note" id="dg-need-scan" hidden><span data-i18n="dg.need_scan"></span> <button class="linkbtn" type="button" id="dg-scan" data-i18n="ui.check_again"></button></p>
+    <p class="dg-last" id="dg-last" hidden></p>
     <p class="ex-note" id="dg-bisect-resume" hidden><span data-i18n="bs.resume"></span>
       <button class="linkbtn" type="button" id="dg-bisect-continue" data-i18n="bs.continue"></button></p>
     <div class="dg-list" id="dg-list"></div>
-    <p class="dg-unclear" id="dg-unclear" hidden><span data-i18n="bs.unclear"></span>
-      <button class="linkbtn" type="button" id="dg-bisect" data-i18n="bs.link"></button></p>
-    <div class="dg-foot" id="dg-foot" hidden>
-      <button class="btn-small" type="button" id="dg-copy" data-i18n="dg.copy"></button>
-      <p class="an-hint" id="dg-hint" data-i18n="dg.honest"></p>
-    </div>
+    <!-- Informes antiguos, fuera de la vista principal. -->
+    <details class="dg-fold" id="dg-prev" hidden>
+      <summary id="dg-prev-sum"></summary>
+      <p class="an-hint" data-i18n="dg.prev_hint"></p>
+      <div class="dg-reports" id="dg-prev-list"></div>
+    </details>
+    <details class="dg-fold" id="dg-hist" hidden>
+      <summary id="dg-hist-sum"></summary>
+      <p class="an-hint" data-i18n="dg.hist_hint"></p>
+      <div class="dg-reports" id="dg-hist-list"></div>
+    </details>
   </section>
 
   <!-- ============================================ Búsqueda por mitades (en la pestaña Diagnóstico) -->

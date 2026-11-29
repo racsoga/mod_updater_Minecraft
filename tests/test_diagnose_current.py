@@ -70,12 +70,3 @@ def test_suspect_that_is_gone_is_resolved():
 
 def test_without_scan_nothing_is_marked_resolved():
     assert [c.kind for c in plan(CATACLYSM, [])] == ["missing"]
-
-
-def test_api_head_when_everything_is_resolved(tmp_path, monkeypatch):
-    from test_diagnose_api import make_api
-    a, d = make_api(tmp_path, monkeypatch, mods=[("iris-1.8.14.jar", "iris", "Iris", "p3")])
-    # fml_sodium: lo pedían irisflw y createbetterfps (ya no están) y Embeddium ya no está.
-    out = a.diag_run(a.diag_reports()["reports"][0]["id"])
-    assert out["ok"] and out["head"] == "Este informe ya no se aplica"
-    assert all(c["kind"] == "resolved" and not c["actions"] for c in out["cards"])
