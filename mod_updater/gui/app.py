@@ -143,6 +143,7 @@ def main() -> int:
         height=size[1],
         min_size=min_size,
         background_color="#111214",
+        text_select=True,  # por defecto pywebview no deja seleccionar ni copiar texto; los controles no se seleccionan (app.css)
     )
     api._attach(window)
     window.events.shown += lambda: _set_window_icon(window)

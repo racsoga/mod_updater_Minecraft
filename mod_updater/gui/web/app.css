@@ -54,6 +54,8 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 button, input, select { font: inherit; color: inherit; }
+/* El texto se puede seleccionar y copiar; los controles no, para que un doble clic no los marque. */
+button, select, summary, label, [role="tab"], .topbar { -webkit-user-select: none; user-select: none; }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }  /* verde claro: ≥3:1 sobre todos los fondos */
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
@@ -233,6 +235,9 @@ a:hover { text-decoration: underline; }
 .dg-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--warn); margin-bottom: 8px; }
 .dg-kicker::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .dg-kicker.likely { color: var(--st-change); }
+/* Lo que el informe decía y ya no pasa con los mods de ahora: apagado, al final. */
+.dg-kicker.resolved { color: var(--muted); }
+.dg-card.resolved h3 { color: var(--muted-strong); }
 .dg-card h3 { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
 .dg-why { margin: 0 0 14px; font-size: 16px; line-height: 1.45; color: var(--muted-strong); max-width: 70ch; }
 .dg-evidence { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: var(--charcoal); border: 1px solid var(--rule);

@@ -346,3 +346,33 @@ def test_cli_argparse_is_translated(capsys):
         cli.main(["--help"])
     out = capsys.readouterr().out
     assert "usage:" not in out and "options:" not in out
+
+
+def test_window_allows_selecting_text(monkeypatch):
+    # pywebview no deja seleccionar texto si no se pide (text_select=False por defecto).
+    import sys
+    import types
+
+    from mod_updater.gui import api as api_mod
+    from mod_updater.gui import app as app_mod
+
+    seen = {}
+
+    class Event:
+        def __iadd__(self, fn):
+            return self
+
+    class Window:
+        events = types.SimpleNamespace(shown=Event(), closing=Event())
+
+    def create_window(*args, **kwargs):
+        seen.update(kwargs)
+        return Window()
+
+    fake = types.SimpleNamespace(create_window=create_window, start=lambda **k: None)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setattr(api_mod, "Api", lambda: types.SimpleNamespace(_attach=lambda w: None, _is_applying=lambda: False))
+    monkeypatch.setattr(app_mod, "webview2_installed", lambda: True)
+    monkeypatch.setattr(app_mod, "screen_work_area", lambda: None)
+    app_mod.main()
+    assert seen.get("text_select") is True
